@@ -8,5 +8,10 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:8787',
     },
+    // Wrangler constantly writes local D1 / observability SQLite files;
+    // watching them causes endless full-page reloads in the browser.
+    watch: {
+      ignored: ['**/.wrangler/**'],
+    },
   },
 })

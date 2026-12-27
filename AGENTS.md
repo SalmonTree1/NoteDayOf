@@ -15,8 +15,8 @@
 - All colors/fonts are centralized in `src/index.css`: `:root` (dark) + `[data-theme="light"]` CSS vars mapped into `@theme --color-*`. Theme is toggled via `document.documentElement.dataset.theme` and persisted under `localStorage["notedayof-theme"]`.
 - `<main>` uses opacity-only `.animate-fade` on purpose: adding a `transform` animation there traps `position: fixed` popups inside `<main>`, breaking full-screen blur/backdrop. Keep animation transforms on dialog windows only.
 - All popups go through `Dialog` / `DialogHeader` in `src/components/ui/dialog.tsx`; `children` is a render prop receiving `close()`, which plays the 180ms exit animation before unmount. Popups must call `close()`, not the parent's `onClose` directly.
-- No React Router: `src/App.tsx` switches views on `window.location.pathname` (`/`, `/inbox`, `/settings`, `/u/:slug`). Only `/` is implemented; other routes are `Stub`, and `Inbox 03` is a static label.
-- Orphaned Vite/Wrangler child processes survive killing `bun run dev` and cause `Found another Vite dev process` / `Address already in use`; check ports before starting a new dev server.
+- No React Router: `src/App.tsx` switches views on `window.location.pathname` (`/`, `/pending`, `/link`, `/settings`, `/contacts/:id`, `/u/:slug`) using a document click interceptor + `src/lib/nav.ts` for SPA navigation. All routes are implemented in `src/pages/`; `Stub` is only a fallback in `Shell.tsx`.
+- `bun run dev` uses `scripts/dev.ts` to start Vite + Wrangler and clean up both on Ctrl+C. Vite ignores `**/.wrangler/**` so local D1/observability SQLite writes never trigger page reloads.
 
 ## Scope & style
 
