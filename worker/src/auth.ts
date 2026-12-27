@@ -36,17 +36,6 @@ export function isProduction(env: Env, requestUrl: string): boolean {
     return false
 }
 
-function clerkHost(publishableKey?: string): string | null {
-    if (!publishableKey) return null
-    try {
-        const encoded = publishableKey.split('.')[1]
-        if (!encoded) return null
-        return atob(encoded).replace(/\$$/, '')
-    } catch {
-        return null
-    }
-}
-
 async function defaultSlug(userId: string, email: string | null): Promise<string> {
     const hint = (email?.split('@')[0] ?? 'friend')
         .toLowerCase()
@@ -72,16 +61,18 @@ export async function upsertUser(env: Env, id: string, email: string | null): Pr
     return row
 }
 
-// Verify Clerk session token (signature + expiry + issuer) using jose + Clerk JWKS.
+// Verify Clerk session token (signature + expiry) using jose + Clerk's JWKS API.
+// Using api.clerk.com/v1/jwks with the secret key avoids custom-domain DNS CNAMEs
+// (which cannot be set on *.pages.dev domains).
 export async function verifyClerkToken(env: Env, token: string): Promise<{ sub: string; email: string | null }> {
-    const host = clerkHost(env.CLERK_PUBLISHABLE_KEY)
-    const jwksUrl = env.CLERK_JWKS_URL ?? (host ? `https://${host}/.well-known/jwks.json` : null)
-    if (!jwksUrl) throw new HttpError('Clerk publishable key or JWKS URL is missing', 500)
-
-    const jwks = createRemoteJWKSet(new URL(jwksUrl))
-    const { payload } = await jwtVerify(token, jwks, {
-        ...(host && !env.CLERK_JWKS_URL ? { issuer: `https://${host}` } : {}),
+    if (!env.CLERK_SECRET_KEY) throw new HttpError('Clerk secret key is missing', 500)
+    const jwksUrl = env.CLERK_JWKS_URL ?? 'https://api.clerk.com/v1/jwks'
+    const secretKey = env.CLERK_SECRET_KEY
+    const jwks = createRemoteJWKSet(new URL(jwksUrl), {
+        cacheMaxAge: 300_000,
+        headers: { Authorization: `Bearer ${secretKey}` },
     })
+    const { payload } = await jwtVerify(token, jwks)
     if (!payload.sub) throw new HttpError('Invalid session', 401)
     return { sub: payload.sub, email: typeof payload.email === 'string' ? payload.email : null }
 }
