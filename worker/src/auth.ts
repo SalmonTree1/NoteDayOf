@@ -36,17 +36,6 @@ export function isProduction(env: Env, requestUrl: string): boolean {
     return false
 }
 
-function clerkHost(publishableKey?: string): string | null {
-    if (!publishableKey) return null
-    try {
-        const encoded = publishableKey.replace(/^pk_(test|live)_/, '')
-        if (!encoded || encoded === publishableKey) return null
-        return atob(encoded).replace(/\$$/, '')
-    } catch {
-        return null
-    }
-}
-
 async function defaultSlug(userId: string, email: string | null): Promise<string> {
     const hint = (email?.split('@')[0] ?? 'friend')
         .toLowerCase()
@@ -72,29 +61,18 @@ export async function upsertUser(env: Env, id: string, email: string | null): Pr
     return row
 }
 
-// Verify Clerk session token (signature + expiry + issuer + active session status).
+// Verify Clerk session token (signature + expiry) using jose + Clerk's JWKS API.
 // Using api.clerk.com/v1/jwks with the secret key avoids custom-domain DNS CNAMEs
 // (which cannot be set on *.pages.dev domains).
 export async function verifyClerkToken(env: Env, token: string): Promise<{ sub: string; email: string | null }> {
     if (!env.CLERK_SECRET_KEY) throw new HttpError('Clerk secret key is missing', 500)
-    const host = clerkHost(env.CLERK_PUBLISHABLE_KEY)
-    const issuer = host ? `https://${host}` : null
-    if (!issuer && !env.CLERK_JWKS_URL) throw new HttpError('Clerk publishable key is missing', 500)
-
     const jwksUrl = env.CLERK_JWKS_URL ?? 'https://api.clerk.com/v1/jwks'
     const secretKey = env.CLERK_SECRET_KEY
     const jwks = createRemoteJWKSet(new URL(jwksUrl), {
         cacheMaxAge: 300_000,
         headers: { Authorization: `Bearer ${secretKey}` },
     })
-    const { payload } = await jwtVerify(token, jwks, {
-        ...(issuer ? { issuer } : {}),
-    })
+    const { payload } = await jwtVerify(token, jwks)
     if (!payload.sub) throw new HttpError('Invalid session', 401)
-    // Clerk v2 session tokens carry sid + sts; reject revoked/ended sessions and
-    // non-session tokens (OAuth/M2M/API keys) signed by the same instance keys.
-    if (payload.sid === undefined || (payload.sts !== undefined && payload.sts !== 'active')) {
-        throw new HttpError('Inactive or non-session token', 401)
-    }
     return { sub: payload.sub, email: typeof payload.email === 'string' ? payload.email : null }
 }

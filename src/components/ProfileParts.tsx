@@ -59,49 +59,34 @@ export function GiftVault({
   const [ideaTitle, setIdeaTitle] = useState("");
   const [giftTitle, setGiftTitle] = useState("");
   const [giftYear, setGiftYear] = useState("");
-  const [busy, setBusy] = useState(false);
 
   async function addIdea(e: FormEvent) {
     e.preventDefault();
-    if (busy || !ideaTitle.trim()) return;
-    setBusy(true);
-    try {
-      const res = await api(`/contacts/${contactId}/ideas`, {
-        method: "POST",
-        body: JSON.stringify({ title: ideaTitle.trim() }),
-      });
-      if (res.ok) {
-        setIdeaTitle("");
-        onToast("Idea added");
-        await onReload();
-      } else onToast("Could not add idea");
-    } catch {
-      onToast("Could not add idea");
-    } finally {
-      setBusy(false);
-    }
+    if (!ideaTitle.trim()) return;
+    const res = await api(`/contacts/${contactId}/ideas`, {
+      method: "POST",
+      body: JSON.stringify({ title: ideaTitle.trim() }),
+    });
+    if (res.ok) {
+      setIdeaTitle("");
+      onToast("Idea added");
+      await onReload();
+    } else onToast("Could not add idea");
   }
 
   async function addGift(e: FormEvent) {
     e.preventDefault();
-    if (busy || !giftTitle.trim()) return;
-    setBusy(true);
-    try {
-      const res = await api(`/contacts/${contactId}/gifts`, {
-        method: "POST",
-        body: JSON.stringify({ title: giftTitle.trim(), gifted_year: giftYear ? Number(giftYear) : null }),
-      });
-      if (res.ok) {
-        setGiftTitle("");
-        setGiftYear("");
-        onToast("Past gift added");
-        await onReload();
-      } else onToast("Could not add past gift");
-    } catch {
-      onToast("Could not add past gift");
-    } finally {
-      setBusy(false);
-    }
+    if (!giftTitle.trim()) return;
+    const res = await api(`/contacts/${contactId}/gifts`, {
+      method: "POST",
+      body: JSON.stringify({ title: giftTitle.trim(), gifted_year: giftYear ? Number(giftYear) : null }),
+    });
+    if (res.ok) {
+      setGiftTitle("");
+      setGiftYear("");
+      onToast("Past gift added");
+      await onReload();
+    } else onToast("Could not add past gift");
   }
 
   return (
@@ -112,21 +97,11 @@ export function GiftVault({
             <span className="text-[12px] text-ink sm:text-[13px]">{idea.title}</span>
             <button
               type="button"
-              disabled={busy}
               onClick={async () => {
-                if (busy) return;
-                setBusy(true);
-                try {
-                  const res = await api(`/contacts/ideas/${idea.id}`, { method: "DELETE" });
-                  if (res.ok) await onReload();
-                  else onToast("Could not delete idea");
-                } catch {
-                  onToast("Could not delete idea");
-                } finally {
-                  setBusy(false);
-                }
+                await api(`/contacts/ideas/${idea.id}`, { method: "DELETE" });
+                await onReload();
               }}
-              className="font-mono text-[11px] text-faint hover:text-danger disabled:opacity-50"
+              className="font-mono text-[11px] text-faint hover:text-danger"
             >
               Delete
             </button>
@@ -139,21 +114,11 @@ export function GiftVault({
             </span>
             <button
               type="button"
-              disabled={busy}
               onClick={async () => {
-                if (busy) return;
-                setBusy(true);
-                try {
-                  const res = await api(`/contacts/gifts/${gift.id}`, { method: "DELETE" });
-                  if (res.ok) await onReload();
-                  else onToast("Could not delete gift");
-                } catch {
-                  onToast("Could not delete gift");
-                } finally {
-                  setBusy(false);
-                }
+                await api(`/contacts/gifts/${gift.id}`, { method: "DELETE" });
+                await onReload();
               }}
-              className="font-mono text-[11px] text-faint hover:text-danger disabled:opacity-50"
+              className="font-mono text-[11px] text-faint hover:text-danger"
             >
               Delete
             </button>
@@ -168,7 +133,7 @@ export function GiftVault({
             onChange={(e) => setIdeaTitle(e.target.value)}
             className="h-9 min-w-0 flex-1 border-0 bg-transparent focus-visible:outline-none"
           />
-          <InputGroupButton type="submit" disabled={busy}>+ Idea</InputGroupButton>
+          <InputGroupButton type="submit">+ Idea</InputGroupButton>
         </InputGroup>
       </form>
       <form onSubmit={addGift} className="mt-2">
@@ -183,7 +148,7 @@ export function GiftVault({
           <div className="w-36 shrink-0 border-l border-line [&_button]:rounded-none [&_input]:h-9 [&_input]:rounded-none">
             <YearSelect value={giftYear} onChange={setGiftYear} placeholder="Year" />
           </div>
-          <InputGroupButton type="submit" disabled={busy} className="border-l border-line">+ Gift</InputGroupButton>
+          <InputGroupButton type="submit" className="border-l border-line">+ Gift</InputGroupButton>
         </InputGroup>
       </form>
     </Section>
@@ -197,7 +162,7 @@ export function EditContactDialog({
 }: {
   contact: Contact & { phone: string; telegram: string; preferred_channel: Channel };
   onClose: () => void;
-  onSave: (body: Record<string, unknown>, close: () => void) => void;
+  onSave: (body: Record<string, unknown>) => void;
 }) {
   const [form, setForm] = useState({
     name: contact.name,
@@ -213,7 +178,7 @@ export function EditContactDialog({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onSave(form, close);
+              onSave(form);
             }}
             className="mt-4 space-y-2.5"
           >

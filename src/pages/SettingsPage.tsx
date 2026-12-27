@@ -135,13 +135,9 @@ export function SettingsPage() {
           </p>
           <div className="mt-2 flex items-center gap-2">
             <Input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="your-slug" />
-            <Button type="button" size="sm" className="whitespace-nowrap shrink-0" onClick={async () => {
-              try {
-                await navigator.clipboard.writeText(publicUrl);
-                setToast("Link copied");
-              } catch {
-                setToast("Could not copy link");
-              }
+            <Button type="button" size="sm" className="whitespace-nowrap shrink-0" onClick={() => {
+              navigator.clipboard.writeText(publicUrl);
+              setToast("Link copied");
             }}>
               Copy link
             </Button>

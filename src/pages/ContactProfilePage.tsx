@@ -9,7 +9,7 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
-import { localToday, nextBirthday, shortDate, weekday, type LeapRule } from "../lib/dates";
+import { nextBirthday, shortDate, weekday } from "../lib/dates";
 import { wishLink, wishText, type Channel } from "../lib/links";
 import type { Contact } from "../lib/types";
 import { ChannelPicker, EditContactDialog, GiftVault, Section } from "../components/ProfileParts";
@@ -31,28 +31,18 @@ export function ContactProfilePage({ id }: { id: number }) {
   const [showEdit, setShowEdit] = useState(false);
   const [customTag, setCustomTag] = useState("");
   const [toast, setToast] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [timeZone, setTimeZone] = useState("UTC");
-  const [leapRule, setLeapRule] = useState<LeapRule>("feb28");
 
   async function load() {
-    try {
-      const [profile, tags, me] = await Promise.all([
-        api(`/contacts/${id}`).then((r) => (r.ok ? r.json<Profile>() : null)),
-        api("/tags").then((r) => (r.ok ? r.json<{ tags: { id: number; name: string }[] }>() : null)),
-        api("/me").then((r) => (r.ok ? r.json<{ user?: { timezone?: string; leap_day_rule?: LeapRule } }>() : null)),
-      ]);
-      if (profile) {
-        setMissing(false);
-        setData(profile);
-        setNotes(profile.contact.notes ?? "");
-      } else setMissing(true);
-      if (tags) setAllTags(tags.tags);
-      if (me?.user?.timezone) setTimeZone(me.user.timezone);
-      if (me?.user?.leap_day_rule) setLeapRule(me.user.leap_day_rule);
-    } catch {
-      setToast("Could not load contact");
-    }
+    const [profile, tags] = await Promise.all([
+      api(`/contacts/${id}`).then((r) => (r.ok ? r.json<Profile>() : null)),
+      api("/tags").then((r) => (r.ok ? r.json<{ tags: { id: number; name: string }[] }>() : null)),
+    ]);
+    if (profile) {
+      setMissing(false);
+      setData(profile);
+      setNotes(profile.contact.notes ?? "");
+    } else setMissing(true);
+    if (tags) setAllTags(tags.tags);
   }
 
   useEffect(() => {
@@ -66,28 +56,18 @@ export function ContactProfilePage({ id }: { id: number }) {
   }, [toast]);
 
   async function patch(body: Record<string, unknown>, message: string) {
-    if (busy) return false;
-    setBusy(true);
-    try {
-      const res = await api(`/contacts/${id}`, {
-        method: "PATCH",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
-      });
-      if (!res.ok) {
-        const err = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
-        setToast(err.error ?? "Could not save");
-        return false;
-      }
-      setToast(message);
-      await load();
-      return true;
-    } catch {
-      setToast("Could not save");
-      return false;
-    } finally {
-      setBusy(false);
+    const res = await api(`/contacts/${id}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    if (!res.ok) {
+      const err = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
+      setToast(err.error ?? "Could not save");
+      return;
     }
+    setToast(message);
+    await load();
   }
 
   async function saveNotes(e: FormEvent) {
@@ -105,45 +85,29 @@ export function ContactProfilePage({ id }: { id: number }) {
   }
 
   async function deleteTagGlobal(tagId: number) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await api(`/tags/${tagId}`, { method: "DELETE" });
-      if (res.ok) {
-        setToast("Tag deleted everywhere");
-        await load();
-      } else setToast("Could not delete tag");
-    } catch {
-      setToast("Could not delete tag");
-    } finally {
-      setBusy(false);
-    }
+    const res = await api(`/tags/${tagId}`, { method: "DELETE" });
+    if (res.ok) {
+      setToast("Tag deleted everywhere");
+      await load();
+    } else setToast("Could not delete tag");
   }
 
   async function toggleComplete(action: string, done: boolean) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const year = localToday(timeZone).year;
-      const res = await api(`/contacts/${id}/complete`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action, year, done }),
-      });
-      if (!res.ok) {
-        setToast("Could not update action");
-        return;
-      }
-      setData((prev) => {
-        if (!prev) return prev;
-        const other = prev.completions.filter((x) => !(x.year === year && x.action === action));
-        return { ...prev, completions: done ? [...other, { year, action }] : other };
-      });
-    } catch {
+    const res = await api(`/contacts/${id}/complete`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, year: new Date().getFullYear(), done }),
+    });
+    if (!res.ok) {
       setToast("Could not update action");
-    } finally {
-      setBusy(false);
+      return;
     }
+    const year = new Date().getFullYear();
+    setData((prev) => {
+      if (!prev) return prev;
+      const other = prev.completions.filter((x) => !(x.year === year && x.action === action));
+      return { ...prev, completions: done ? [...other, { year, action }] : other };
+    });
   }
 
   if (missing) {
@@ -161,14 +125,13 @@ export function ContactProfilePage({ id }: { id: number }) {
   }
 
   const { contact, tags, ideas, gifts, completions } = data;
-  const today = localToday(timeZone);
-  const info = nextBirthday(contact.birth_month, contact.birth_day, today, leapRule);
+  const info = nextBirthday(contact.birth_month, contact.birth_day);
   const age = contact.birth_year ? info.year - contact.birth_year : null;
   const channel = contact.preferred_channel || "whatsapp";
   const link = wishLink(channel, contact.phone ?? "", contact.telegram ?? "", wishText(contact.name));
   const channelLabel = channel === "telegram" ? "Telegram" : channel === "sms" ? "SMS" : "WhatsApp";
   const isDone = (action: string) =>
-    completions.some((c) => c.year === today.year && c.action === action);
+    completions.some((c) => c.year === new Date().getFullYear() && c.action === action);
 
   return (
     <>
@@ -194,13 +157,9 @@ export function ContactProfilePage({ id }: { id: number }) {
         <Button
           variant="ghost"
           size="sm"
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(wishText(contact.name));
-              setToast("Wish copied");
-            } catch {
-              setToast("Could not copy wish");
-            }
+          onClick={() => {
+            navigator.clipboard.writeText(wishText(contact.name));
+            setToast("Wish copied");
           }}
         >
           Copy wish
@@ -219,7 +178,7 @@ export function ContactProfilePage({ id }: { id: number }) {
             placeholder="Sizes, favorite snacks, allergies, how you met..."
             className="w-full rounded-md bg-field p-3 text-[12px] text-ink placeholder:text-faint focus-visible:outline-1 focus-visible:outline-muted sm:text-[13px]"
           />
-          <Button type="submit" size="sm" disabled={busy}>Save notes</Button>
+          <Button type="submit" size="sm">Save notes</Button>
         </form>
       </Section>
 
@@ -281,7 +240,7 @@ export function ContactProfilePage({ id }: { id: number }) {
                   placeholder="e.g. Coffee club"
                   className="h-8 min-w-0 flex-1 text-[12px]"
                 />
-                <Button type="submit" size="sm" disabled={busy} className="whitespace-nowrap shrink-0">Add</Button>
+                <Button type="submit" size="sm" className="whitespace-nowrap shrink-0">Add</Button>
               </form>
             </DropdownMenuContent>
           </DropdownMenu>
@@ -318,8 +277,9 @@ export function ContactProfilePage({ id }: { id: number }) {
         <EditContactDialog
           contact={contact}
           onClose={() => setShowEdit(false)}
-          onSave={async (body, close) => {
-            if (await patch(body, "Contact saved")) close();
+          onSave={async (body) => {
+            await patch(body, "Contact saved");
+            setShowEdit(false);
           }}
         />
       )}
