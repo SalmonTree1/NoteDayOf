@@ -83,12 +83,16 @@ app.post('/pending/:id/approve', async (c) => {
         .first<{ name: string; birth_month: number; birth_day: number; birth_year: number | null; wishlist: string }>()
     if (!entry) return c.json({ error: 'Not found' }, 404)
 
+    // Atomic claim in one transaction: DELETE gates INSERT via changes().
+    // Concurrent requests on the same id: only the one that deletes the row inserts.
     const [inserted] = await c.env.DB.batch([
-        c.env.DB.prepare('INSERT INTO contacts (name, birth_month, birth_day, birth_year, notes, user_id) VALUES (?, ?, ?, ?, ?, ?)')
-            .bind(entry.name, entry.birth_month, entry.birth_day, entry.birth_year, entry.wishlist, userId),
         c.env.DB.prepare('DELETE FROM pending_entries WHERE id = ? AND user_id = ?').bind(id, userId),
+        c.env.DB.prepare(`INSERT INTO contacts (name, birth_month, birth_day, birth_year, notes, user_id)
+            SELECT ?, ?, ?, ?, ?, ? WHERE changes() = 1`)
+            .bind(entry.name, entry.birth_month, entry.birth_day, entry.birth_year, entry.wishlist, userId),
     ])
-    return c.json({ id: inserted?.meta.last_row_id }, 201)
+    if (!inserted?.meta.changes) return c.json({ error: 'Not found' }, 404)
+    return c.json({ id: inserted.meta.last_row_id }, 201)
 })
 
 app.post('/pending/:id/merge', async (c) => {
@@ -110,10 +114,13 @@ app.post('/pending/:id/merge', async (c) => {
     const notes = [target.notes, pending.wishlist ? `${pending.name}: ${pending.wishlist}` : '']
         .filter(Boolean)
         .join('\n')
-        .slice(0, 2000)
+    if (notes.length > 2000) return c.json({ error: 'Merged notes would exceed 2000 characters' }, 400)
+
+    // Atomic claim: UPDATE only applies if DELETE removed the pending row.
     await c.env.DB.batch([
-        c.env.DB.prepare('UPDATE contacts SET notes = ? WHERE id = ? AND user_id = ?').bind(notes, contactId, userId),
         c.env.DB.prepare('DELETE FROM pending_entries WHERE id = ? AND user_id = ?').bind(id, userId),
+        c.env.DB.prepare('UPDATE contacts SET notes = ? WHERE id = ? AND user_id = ? AND changes() = 1')
+            .bind(notes, contactId, userId),
     ])
     return c.json({ ok: true })
 })

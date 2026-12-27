@@ -16,7 +16,7 @@ export function wishLink(
   if (channel === "telegram") {
     const handle = telegram.replace(/^@/, "").trim();
     return handle
-      ? `https://t.me/${handle}`
+      ? `https://t.me/${handle}?text=${text}`
       : `https://t.me/share/url?url=&text=${text}`;
   }
   if (channel === "sms") return `sms:${digits}?body=${text}`;

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ClerkProvider, SignInButton, UserButton, useAuth } from "@clerk/react";
-import { Shell, Stub } from "./components/Shell";
+import { Shell } from "./components/Shell";
 import { Home } from "./components/Home";
 import { PixelTitle } from "./components/ui/pixel-title";
 import { Button } from "./components/ui/button";

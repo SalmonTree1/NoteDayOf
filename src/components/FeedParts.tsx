@@ -7,7 +7,7 @@ import { Button } from "./ui/button";
 import { AnimatedSubscribeButton } from "./ui/animated-subscribe-button";
 
 // Click anywhere on a row to open the contact, except inner buttons/links.
-export function openRow(e: MouseEvent, id: number) {
+function openRow(e: MouseEvent, id: number) {
   if ((e.target as HTMLElement).closest("a, button")) return;
   navigate(`/contacts/${id}`);
 }

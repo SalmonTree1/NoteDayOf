@@ -2,7 +2,7 @@
 
 ## Commands (no test or lint runner exists)
 
-- `bun run dev` starts **both** Vite (:5173) and Wrangler (:8787) via `bun run --parallel`; Vite proxies `/api` → :8787. Smoke test: `curl http://localhost:5173/api/contacts`.
+- `bun run dev` starts **both** Vite (:5173) and Wrangler (:8787) via `scripts/dev.ts` (clean SIGTERM shutdown); Vite proxies `/api` → :8787 and ignores `**/.wrangler/**`. Smoke test: `curl http://localhost:5173/api/contacts`.
 - `bun run dev:api` / `bun run dev:web` run one side. Available checks: `bun run typecheck` (`tsc --noEmit`), `bun run build` (`vite build`). There is no test script, ESLint, or Prettier config.
 - `bun run db:migrate:local` / `bun run db:migrate:remote` apply `migrations/*.sql`. Inspect local rows with `bunx wrangler d1 execute notedayof-db --local --command "SELECT * FROM contacts;"`.
 - `migrations/0001_init.sql` has a seed `INSERT` (Maya Chen) — never re-run it as a `--file`, or you duplicate rows.
@@ -15,7 +15,7 @@
 - All colors/fonts are centralized in `src/index.css`: `:root` (dark) + `[data-theme="light"]` CSS vars mapped into `@theme --color-*`. Theme is toggled via `document.documentElement.dataset.theme` and persisted under `localStorage["notedayof-theme"]`.
 - `<main>` uses opacity-only `.animate-fade` on purpose: adding a `transform` animation there traps `position: fixed` popups inside `<main>`, breaking full-screen blur/backdrop. Keep animation transforms on dialog windows only.
 - All popups go through `Dialog` / `DialogHeader` in `src/components/ui/dialog.tsx`; `children` is a render prop receiving `close()`, which plays the 180ms exit animation before unmount. Popups must call `close()`, not the parent's `onClose` directly.
-- No React Router: `src/App.tsx` switches views on `window.location.pathname` (`/`, `/pending`, `/link`, `/settings`, `/contacts/:id`, `/u/:slug`) using a document click interceptor + `src/lib/nav.ts` for SPA navigation. All routes are implemented in `src/pages/`; `Stub` is only a fallback in `Shell.tsx`.
+- No React Router: `src/App.tsx` switches views on `window.location.pathname` (`/`, `/pending`, `/link`, `/settings`, `/contacts/:id`, `/u/:slug`) using a document click interceptor + `src/lib/nav.ts` for SPA navigation. Screens live in `src/pages/` and `src/components/Home.tsx`.
 - `bun run dev` uses `scripts/dev.ts` to start Vite + Wrangler and clean up both on Ctrl+C. Vite ignores `**/.wrangler/**` so local D1/observability SQLite writes never trigger page reloads.
 
 ## Scope & style
@@ -33,7 +33,7 @@ AI executes scaffolding, boilerplate, and well-scoped diffs. The human owns arch
 ### AI MAY write freely (when asked)
 
 - Tailwind/CSS layout, responsive breakpoints, dark/light token wiring, and presentational JSX.
-- Boilerplate API plumbing (request parsing, status codes, Zod input schemas, `fetch` wrappers).
+- Boilerplate API plumbing (request parsing, status codes, validation, `fetch` wrappers).
 - Seed data, mock responses, localized refactors, and test/curl scripts.
 - Isolated pure helper functions with clearly specified inputs and outputs.
 
@@ -43,6 +43,7 @@ AI executes scaffolding, boilerplate, and well-scoped diffs. The human owns arch
 - **Auth, tenancy, and security:** JWT verification, `user_id` scoping on private queries, CORS, rate limiting, and anything touching `.dev.vars` or secrets.
 - **State architecture & edge cases:** Client state flow (URL vs local vs server), timezones/leap years, idempotency, retries, and failure modes.
 - **Scope & UX decisions:** Do not invent new routes, features, animations, or abstractions not requested.
+- **Github commit** - discuss commit messages and code changes
 
 ## Working Protocol (Build Fast + Learn)
 
@@ -54,10 +55,10 @@ AI executes scaffolding, boilerplate, and well-scoped diffs. The human owns arch
 ## Modularity & file placement (anti-spaghetti, anti-overengineering)
 - **Split only at real seams:** Keep UI rendering, API `fetch` calls, date/deep-link helpers, and Hono route handlers in separate files—not all inside `App.tsx` or `worker/src/index.ts`.
 - **Target layout:**
-  - `src/pages/` — one screen per file (`HomePage.tsx`, etc.) + thin local state.
-  - `src/lib/` — plain functions only (`api.ts`, `dates.ts`, `links.ts`). No classes, registries, or event buses.
-  - `src/components/ui/` — primitives only; keep feature-specific cards/forms next to the page until reused by 2+ screens.
-  - `worker/src/routes/` — one Hono router per resource (`contacts.ts`, `pending.ts`); `worker/src/index.ts` only mounts routes and middleware.
+  - `src/pages/` — one screen per file (`PendingPage.tsx`, `SettingsPage.tsx`, etc.) + thin local state.
+  - `src/lib/` — plain functions only (`api.ts`, `dates.ts`, `links.ts`, `nav.ts`). No classes, registries, or event buses.
+  - `src/components/` — `Home.tsx`, `FeedParts.tsx`, `ProfileParts.tsx`, dialogs; `src/components/ui/` holds primitives only.
+  - `worker/src/routes/` — one Hono router per resource (`contacts.ts`, `public.ts`); `worker/src/index.ts` mounts routes + `/api/me` and middleware.
   - `worker/src/db/` (only if needed) — raw D1 query helpers returning plain objects, no ORM/repository wrappers.
 - **Rule of three (for extraction):** Do not extract a shared component or helper for a single use. Inline it first; extract only when a second screen/route needs the exact same logic.
 - **Delete-friendly code:** Prefer small, boring functions with explicit props/params over clever indirection, HOCs, or config-driven renderers. If you want to rip a feature out in one `git revert` or file delete, it should live in one obvious place.

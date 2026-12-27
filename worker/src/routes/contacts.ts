@@ -131,9 +131,10 @@ app.post('/:id/ideas', async (c) => {
     if (!title || title.length > 120) return c.json({ error: 'title required (max 120 chars)' }, 400)
 
     const result = await c.env.DB
-        .prepare('INSERT INTO gift_ideas (contact_id, title, user_id) VALUES (?, ?, ?)')
-        .bind(id, title, userId)
+        .prepare('INSERT INTO gift_ideas (contact_id, title, user_id) SELECT ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?')
+        .bind(id, title, userId, id, userId)
         .run()
+    if (!result.meta.changes) return c.json({ error: 'Not found' }, 404)
     return c.json({ id: result.meta.last_row_id }, 201)
 })
 
@@ -161,9 +162,10 @@ app.post('/:id/gifts', async (c) => {
     }
 
     const result = await c.env.DB
-        .prepare('INSERT INTO past_gifts (contact_id, title, gifted_year, user_id) VALUES (?, ?, ?, ?)')
-        .bind(id, title, year, userId)
+        .prepare('INSERT INTO past_gifts (contact_id, title, gifted_year, user_id) SELECT ?, ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?')
+        .bind(id, title, year, userId, id, userId)
         .run()
+    if (!result.meta.changes) return c.json({ error: 'Not found' }, 404)
     return c.json({ id: result.meta.last_row_id }, 201)
 })
 
@@ -188,10 +190,13 @@ app.post('/:id/complete', async (c) => {
     if (action !== 'order_gift' && action !== 'send_wish') return c.json({ error: 'Invalid action' }, 400)
     if (!Number.isInteger(year) || year < 2020 || year > 2100) return c.json({ error: 'Invalid year' }, 400)
 
-    const sql = body?.done === false
-        ? 'DELETE FROM completions WHERE contact_id = ? AND user_id = ? AND year = ? AND action = ?'
-        : 'INSERT OR IGNORE INTO completions (contact_id, user_id, year, action) VALUES (?, ?, ?, ?)'
-    await c.env.DB.prepare(sql).bind(id, userId, year, action).run()
+    if (body?.done === false) {
+        await c.env.DB.prepare('DELETE FROM completions WHERE contact_id = ? AND user_id = ? AND year = ? AND action = ?')
+            .bind(id, userId, year, action).run()
+    } else {
+        await c.env.DB.prepare('INSERT OR IGNORE INTO completions (contact_id, user_id, year, action) SELECT ?, ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?')
+            .bind(id, userId, year, action, id, userId).run()
+    }
     return c.json({ ok: true })
 })
 

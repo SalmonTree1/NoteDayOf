@@ -50,24 +50,35 @@ app.patch('/api/me/settings', async (c) => {
         fields.push('leap_day_rule = ?')
         values.push(body.leap_day_rule)
     }
+    let desiredSlug: string | null = null
     if (body.slug !== undefined) {
         if (typeof body.slug !== 'string') return c.json({ error: 'Invalid slug' }, 400)
         const slug = body.slug.trim().toLowerCase()
         if (!/^[a-z0-9-]{3,24}$/.test(slug) || RESERVED_SLUGS.has(slug)) {
             return c.json({ error: 'slug must be 3-24 lowercase letters, numbers or hyphens' }, 400)
         }
-        const taken = await c.env.DB.prepare('SELECT id FROM users WHERE slug = ? AND id != ?')
-            .bind(slug, user.id)
-            .first()
-        if (taken) return c.json({ error: 'Slug already taken' }, 409)
+        desiredSlug = slug
         fields.push('slug = ?')
         values.push(slug)
     }
     if (fields.length === 0) return c.json({ error: 'Nothing to update' }, 400)
 
-    await c.env.DB.prepare(`UPDATE users SET ${fields.join(', ')} WHERE id = ?`)
-        .bind(...values, user.id)
+    // Atomic uniqueness guard: concurrent PATCHes cannot both claim the same slug.
+    const guard = desiredSlug !== null
+        ? ' AND NOT EXISTS (SELECT 1 FROM users WHERE slug = ? AND id != ?)'
+        : ''
+    const bindValues = [
+        ...values,
+        user.id,
+        ...(desiredSlug !== null ? [desiredSlug, user.id] : []),
+    ]
+    const result = await c.env.DB
+        .prepare(`UPDATE users SET ${fields.join(', ')} WHERE id = ?${guard}`)
+        .bind(...bindValues)
         .run()
+    if (!result.meta.changes) {
+        return c.json({ error: desiredSlug !== null ? 'Slug already taken' : 'Not found' }, desiredSlug !== null ? 409 : 404)
+    }
     return c.json({ ok: true })
 })
 
