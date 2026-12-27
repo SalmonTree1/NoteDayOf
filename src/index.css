@@ -91,6 +91,19 @@ body {
 .dialog-backdrop-out { animation: fade-out 180ms ease-in both; }
 .dialog-window-out { animation: pop-out 180ms ease-in both; }
 
+/* Theme circle reveal via View Transitions API (see ThemeToggler). */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+::view-transition-old(root) {
+  z-index: 1;
+}
+::view-transition-new(root) {
+  z-index: 9999;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .animate-fade,
   .animate-pop,

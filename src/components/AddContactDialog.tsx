@@ -1,9 +1,11 @@
+import { api } from "../lib/api";
 import { useState, type FormEvent } from "react";
 import { Dialog, DialogHeader } from "./ui/dialog";
 import { Input } from "./ui/input";
+import { YearSelect } from "./ui/year-select";
 import { Select, SelectItem } from "./ui/select";
 import { Button } from "./ui/button";
-import { MONTHS, MONTH_NUMBERS, THIS_YEAR } from "../lib/dates";
+import { MONTHS, MONTH_NUMBERS } from "../lib/dates";
 
 export function AddContactDialog({
   onClose,
@@ -27,7 +29,7 @@ export function AddContactDialog({
     setSaving(true);
     setError("");
     try {
-      const res = await fetch("/api/contacts", {
+      const res = await api("/contacts", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -81,14 +83,7 @@ export function AddContactDialog({
                 onChange={(e) => setForm({ ...form, day: e.target.value })}
                 required
               />
-              <Input
-                placeholder="Year (optional)"
-                type="number"
-                min={1900}
-                max={THIS_YEAR}
-                value={form.year}
-                onChange={(e) => setForm({ ...form, year: e.target.value })}
-              />
+              <YearSelect value={form.year} onChange={(year) => setForm({ ...form, year })} />
             </div>
             <Input
               placeholder="Notes (optional)"

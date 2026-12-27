@@ -1,18 +1,27 @@
 import type { ReactNode } from "react";
 import type { Theme } from "../lib/types";
+import { ThemeToggler } from "./ui/theme-toggler";
+import { FlickeringGrid } from "./ui/flickering-grid";
+import { PixelTitle } from "./ui/pixel-title";
 
 export function Shell({
   children,
   publicLink = false,
   theme,
   onToggleTheme,
+  inboxCount = 0,
+  accountSlot,
+  path,
 }: {
   children: ReactNode;
   publicLink?: boolean;
   theme: Theme;
   onToggleTheme: () => void;
+  inboxCount?: number;
+  accountSlot?: ReactNode;
+  path?: string;
 }) {
-  const path = window.location.pathname;
+  const activePath = path ?? window.location.pathname;
   const linkClass = (active: boolean) =>
     active ? "text-ink" : "text-muted transition-colors hover:text-ink";
 
@@ -24,7 +33,7 @@ export function Shell({
             href="/"
             className="text-[14px] font-semibold tracking-tight sm:text-[16px]"
           >
-            notedayof
+            NoteDayOf
           </a>
           {publicLink ? (
             <span className="text-[12px] text-muted sm:text-[13px]">
@@ -32,23 +41,20 @@ export function Shell({
             </span>
           ) : (
             <nav className="flex items-center gap-3 text-[12px] sm:gap-4 sm:text-[13px]">
-              <a href="/" className={linkClass(path === "/")}>
+              <a href="/" className={linkClass(activePath === "/")}>
                 Up Next
               </a>
-              <a href="/inbox" className={linkClass(path === "/inbox")}>
-                Inbox <span className="font-mono text-faint">03</span>
+              <a href="/pending" className={linkClass(activePath === "/pending")}>
+                Inbox <span className="font-mono text-faint">{String(inboxCount).padStart(2, "0")}</span>
               </a>
-              <a href="/settings" className={linkClass(path === "/settings")}>
+              <a href="/link" className={linkClass(activePath === "/link")}>
+                Link
+              </a>
+              <a href="/settings" className={linkClass(activePath === "/settings")}>
                 Settings
               </a>
-              <button
-                type="button"
-                onClick={onToggleTheme}
-                aria-label="Toggle light and dark mode"
-                className="rounded-full bg-field px-2.5 py-0.5 font-mono text-[11px] text-muted transition duration-150 hover:scale-[1.04] hover:text-ink sm:text-[12px]"
-              >
-                {theme === "dark" ? "☀ Light" : "☾ Dark"}
-              </button>
+              <ThemeToggler theme={theme} onToggle={onToggleTheme} />
+              {accountSlot}
             </nav>
           )}
         </div>
@@ -58,8 +64,9 @@ export function Shell({
         {children}
       </main>
 
-      <footer className="border-t border-line">
-        <div className="mx-auto flex w-full max-w-[576px] items-center justify-between px-4 py-3 text-[11px] text-faint sm:text-[12px]">
+      <footer className="relative mt-8 h-[180px] w-full overflow-hidden border-t border-line">
+        <FlickeringGrid />
+        <div className="relative mx-auto flex w-full max-w-[576px] items-center justify-between px-4 py-3 text-[11px] text-faint sm:text-[12px]">
           <span>notedayof</span>
           <span className="font-mono">Dates worth keeping.</span>
         </div>
@@ -82,12 +89,10 @@ export function Stub({
       <p className="font-mono text-[11px] uppercase tracking-wider text-faint sm:text-[12px]">
         {eyebrow}
       </p>
-      <h1 className="mt-2 font-pixel text-[32px] leading-[1.05] tracking-tight sm:text-[44px]">
-        {title}
-      </h1>
+      <PixelTitle text={title} />
       <p className="mt-2 text-[13px] text-muted sm:text-[14px]">{subtitle}</p>
       <p className="mt-6 border-t border-line pt-3 font-mono text-[11px] text-faint sm:text-[12px]">
-        Stub — coming in a later slice.
+        COMING SOON.
       </p>
     </>
   );

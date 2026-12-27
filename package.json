@@ -8,6 +8,8 @@
     "dev:api": "wrangler dev --port 8787",
     "dev:web": "vite --port 5173",
     "build": "vite build",
+    "deploy:api": "wrangler deploy",
+    "deploy:web": "vite build && wrangler pages deploy dist --project-name notedayof",
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply notedayof-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply notedayof-db --remote"
@@ -27,11 +29,16 @@
     "typescript": "^7"
   },
   "dependencies": {
+    "@clerk/react": "^6.22.4",
+    "@radix-ui/react-context-menu": "^2.5.2",
+    "@radix-ui/react-dropdown-menu": "^2.3.2",
     "@radix-ui/react-select": "^2.5.2",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
+    "framer-motion": "^15.0.3",
     "geist": "^1.10.0",
     "hono": "^5.0.6",
+    "jose": "^6.3.1",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "tailwind-merge": "^3.7.3"

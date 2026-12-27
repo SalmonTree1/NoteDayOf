@@ -20,7 +20,8 @@
 
 ## Scope & style
 
-- `PLAN.md` (gitignored) defines the 5 slices — read it before adding features. Slice 1 is complete: `GET`, `POST`, `DELETE /api/contacts/:id`, Home feed, add-contact modal, light/dark mode. No auth (Clerk), cron, Resend, magic-link capture, or calendar sync yet.
+- `PLAN.md` (gitignored) defines the 5 slices — read it before adding features. Slices 1–3 are complete: contacts CRUD, magic link + pending triage, tags/gift vault/check-offs, Clerk JWT auth (`jose` + JWKS) with `user_id` tenancy on every private query, D1 rate limit, Settings screen, CORS. No cron/Resend (Slice 4) or bulk import (Slice 5) yet.
+- Production fails closed with `503` if `CLERK_SECRET_KEY` is missing; local dev mode (`user='local'`) only works on localhost. All frontend API calls go through `src/lib/api.ts`, which attaches `Authorization: Bearer <token>`.
 - `DELETE /api/contacts/:id` was intentionally pulled forward from Slice 5 into Slice 1; do not "clean it up" back to plan.
 - `src/App.tsx` uses 2-space indent, double quotes, semicolons; smaller `src/components/ui/*` and `worker/src/index.ts` use single quotes without semicolons — match the file being edited.
 - `TIL.md`, `PLAN.md`, and `designs/` are gitignored user files; never delete or overwrite them.

@@ -1,96 +1,14 @@
 import { useEffect, useState } from "react";
+import { api } from "../lib/api";
+import { nextBirthday, SHORT_MONTHS, shortDate } from "../lib/dates";
+import type { ConfirmTarget, Contact } from "../lib/types";
 import { Button } from "./ui/button";
+import { Input } from "./ui/input";
+import { PixelTitle } from "./ui/pixel-title";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
 import { AddContactDialog } from "./AddContactDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
-import { nextBirthday, shortDate, SHORT_MONTHS, weekday } from "../lib/dates";
-import type { Contact, ConfirmTarget } from "../lib/types";
-
-function SectionHeader({ label, right }: { label: string; right: string }) {
-  return (
-    <div className="mt-6 flex items-center justify-between border-b border-line pb-2">
-      <span className="font-mono text-[11px] tracking-wider text-faint sm:text-[12px]">
-        {label}
-      </span>
-      <span className="font-mono text-[11px] text-faint sm:text-[12px]">
-        {right}
-      </span>
-    </div>
-  );
-}
-
-function FeedSkeleton() {
-  return (
-    <div className="mt-6 space-y-2.5">
-      <div className="h-4 w-24 animate-pulse rounded bg-field" />
-      {[0, 1, 2, 3].map((i) => (
-        <div
-          key={i}
-          className="flex items-start gap-4 border-b border-line/60 py-2.5"
-        >
-          <div className="h-6 w-12 animate-pulse rounded bg-field" />
-          <div className="flex-1 space-y-1.5">
-            <div className="h-4 w-28 animate-pulse rounded bg-field" />
-            <div className="h-3 w-20 animate-pulse rounded bg-field/70" />
-          </div>
-          <div className="h-4 w-16 animate-pulse rounded bg-field" />
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function BirthdayRow({
-  contact,
-  date,
-  days,
-  year,
-  onDelete,
-}: {
-  contact: Contact;
-  date: Date;
-  days: number;
-  year: number;
-  onDelete: () => void;
-}) {
-  const age = contact.birth_year ? year - contact.birth_year : null;
-  return (
-    <div className="flex items-start gap-4 border-b border-line/60 py-2.5 transition-colors hover:bg-[var(--row-hover)]">
-      <div className="w-12 shrink-0 font-mono text-[11px] leading-4 text-faint sm:text-[12px]">
-        <div>{shortDate(contact.birth_month, contact.birth_day)}</div>
-        <div>{weekday(date)}</div>
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="text-[14px] font-medium sm:text-[16px]">
-          {contact.name}
-        </div>
-        <div className="mt-0.5 text-[12px] text-muted sm:text-[13px]">
-          Friend{age ? ` · Turns ${age}` : ""}
-        </div>
-        {contact.notes && (
-          <p className="mt-0.5 text-[12px] text-faint sm:text-[13px]">
-            {contact.notes}
-          </p>
-        )}
-      </div>
-      <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-muted sm:text-[12px]">
-        <span>In {days}d</span>
-        {days <= 14 && (
-          <span className="rounded bg-accent px-1.5 py-0.5 text-[10px] text-white sm:text-[11px]">
-            Order Gift
-          </span>
-        )}
-        <Button
-          variant="ghost"
-          size="sm"
-          className="hover:text-danger"
-          onClick={onDelete}
-        >
-          Delete
-        </Button>
-      </div>
-    </div>
-  );
-}
+import { BirthdayRow, FeedSkeleton, SectionHeader, TodayRow } from "./FeedParts";
 
 function Toast({ message }: { message: string }) {
   return (
@@ -106,10 +24,11 @@ export function Home() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState<ConfirmTarget | null>(
-    null,
-  );
+  const [confirmDelete, setConfirmDelete] = useState<ConfirmTarget | null>(null);
   const [toast, setToast] = useState("");
+  const [tagFilter, setTagFilter] = useState("All");
+  const [search, setSearch] = useState("");
+  const [tagIds, setTagIds] = useState<{ id: number; name: string }[]>([]);
 
   useEffect(() => {
     if (!toast) return;
@@ -118,12 +37,13 @@ export function Home() {
   }, [toast]);
 
   async function load() {
-    setLoading(true);
     try {
-      const res = await fetch("/api/contacts");
+      const [res, tagRes] = await Promise.all([api("/api/contacts"), api("/api/tags")]);
       if (!res.ok) throw new Error("Could not load contacts");
       const data = await res.json<{ contacts?: Contact[] }>();
+      const tags = await tagRes.json<{ tags?: { id: number; name: string }[] }>().catch(() => ({ tags: [] }));
       setContacts(data.contacts ?? []);
+      setTagIds(tags.tags ?? []);
     } catch {
       setToast("Could not load contacts");
     } finally {
@@ -137,9 +57,7 @@ export function Home() {
 
   async function removeContact(target: ConfirmTarget, close: () => void) {
     try {
-      const res = await fetch(`/api/contacts/${target.id}`, {
-        method: "DELETE",
-      });
+      const res = await api(`/api/contacts/${target.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Could not delete contact");
       close();
       setToast(`Deleted ${target.name}`);
@@ -150,28 +68,59 @@ export function Home() {
     }
   }
 
-  const withDates = contacts.map((contact) => ({
-    contact,
-    ...nextBirthday(contact.birth_month, contact.birth_day),
-  }));
+  async function deleteTag(tagId: number, name: string) {
+    const res = await api(`/api/tags/${tagId}`, { method: "DELETE" });
+    if (!res.ok) {
+      setToast("Could not delete tag");
+      return;
+    }
+    if (tagFilter.toLowerCase() === name.toLowerCase()) setTagFilter("All");
+    setToast("Tag deleted everywhere");
+    await load();
+  }
+
+  async function toggleComplete(contact: Contact, action: string, done: boolean) {
+    const res = await api(`/api/contacts/${contact.id}/complete`, {
+      method: "POST",
+      body: JSON.stringify({ action, year: new Date().getFullYear(), done }),
+    });
+    if (!res.ok) {
+      setToast("Could not update action");
+      return;
+    }
+    const year = new Date().getFullYear();
+    setContacts((prev) =>
+      prev.map((c) => {
+        if (c.id !== contact.id) return c;
+        const other = (c.completions ?? []).filter((x) => !(x.year === year && x.action === action));
+        return { ...c, completions: done ? [...other, { year, action }] : other };
+      }),
+    );
+  }
+
+  // Only real tags from the DB become filter chips, so deleting one removes it immediately.
+  const allTags = Array.from(new Set(tagIds.map((t) => t.name))).sort();
+  const withDates = contacts
+    .filter((c) => c.name.toLowerCase().includes(search.trim().toLowerCase()))
+    .filter((c) => tagFilter === "All" || (c.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase()))
+    .map((contact) => ({ contact, ...nextBirthday(contact.birth_month, contact.birth_day) }));
   const todayList = withDates.filter((item) => item.days === 0);
-  const soonList = withDates
-    .filter((item) => item.days > 0 && item.days <= 30)
-    .sort((a, b) => a.days - b.days);
-  const laterList = withDates
-    .filter((item) => item.days > 30)
-    .sort((a, b) => a.days - b.days);
+  const soonList = withDates.filter((item) => item.days > 0 && item.days <= 30).sort((a, b) => a.days - b.days);
+  const laterList = withDates.filter((item) => item.days > 30).sort((a, b) => a.days - b.days);
   const todayLabel = new Intl.DateTimeFormat("en-GB", {
-    weekday: "short",
-    day: "2-digit",
-    month: "short",
-    year: "numeric",
-  })
-    .format(new Date())
-    .toUpperCase();
+    weekday: "short", day: "2-digit", month: "short", year: "numeric",
+  }).format(new Date()).toUpperCase();
+  const year = new Date().getFullYear();
+  const isDone = (contact: Contact, action: string) =>
+    (contact.completions ?? []).some((c) => c.year === year && c.action === action);
 
   function askDelete(contact: Contact) {
     setConfirmDelete({ id: contact.id, name: contact.name });
+  }
+
+  function copyWish(wish: string) {
+    navigator.clipboard.writeText(wish);
+    setToast("Wish copied");
   }
 
   return (
@@ -179,20 +128,60 @@ export function Home() {
       <p className="font-mono text-[11px] uppercase tracking-wider text-faint sm:text-[12px]">
         {todayLabel}
       </p>
-      <h1 className="mt-2 font-pixel text-[32px] leading-[1.05] tracking-tight sm:text-[44px]">
-        Up Next
-      </h1>
+      <PixelTitle text="Up Next" />
       <p className="mt-2 text-[13px] text-muted sm:text-[14px]">
         A 30-day look at the birthdays coming up.
       </p>
 
-      <div className="mt-5 flex items-center gap-2">
+      <div className="mt-5 flex flex-wrap items-center gap-2">
         <span className="font-mono text-[11px] uppercase tracking-wider text-faint sm:text-[12px]">
           Contacts
         </span>
-        <Button size="sm" onClick={() => setShowForm(true)}>
-          + Add contact
-        </Button>
+        <button
+          type="button"
+          onClick={() => setTagFilter("All")}
+          className={`rounded-full px-2.5 py-1 font-mono text-[11px] transition hover:scale-[1.04] sm:text-[12px] ${
+            tagFilter === "All" ? "bg-pill text-ink" : "text-faint hover:text-ink"
+          }`}
+        >
+          All
+        </button>
+        {allTags.map((tag) => {
+          const match = tagIds.find((t) => t.name.toLowerCase() === tag.toLowerCase());
+          const chip = (
+            <button
+              type="button"
+              onClick={() => setTagFilter(tag)}
+              className={`rounded-full px-2.5 py-1 font-mono text-[11px] transition hover:scale-[1.04] sm:text-[12px] ${
+                tagFilter.toLowerCase() === tag.toLowerCase() ? "bg-pill text-ink" : "text-faint hover:text-ink"
+              }`}
+            >
+              {tag}
+            </button>
+          );
+          return match ? (
+            <ContextMenu key={tag}>
+              <ContextMenuTrigger asChild>{chip}</ContextMenuTrigger>
+              <ContextMenuContent>
+                <ContextMenuItem onSelect={() => deleteTag(match.id, tag)} className="text-danger">
+                  Delete “{tag}” everywhere
+                </ContextMenuItem>
+              </ContextMenuContent>
+            </ContextMenu>
+          ) : (
+            <span key={tag}>{chip}</span>
+          );
+        })}
+        <Button size="sm" onClick={() => setShowForm(true)}>+ Add contact</Button>
+      </div>
+
+      <div className="mt-2">
+        <Input
+          placeholder="Search by name..."
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          className="h-9"
+        />
       </div>
 
       {loading && <FeedSkeleton />}
@@ -203,97 +192,36 @@ export function Home() {
             label="01 / Today"
             right={`${todayList.length} ${todayList.length === 1 ? "birthday" : "birthdays"}`}
           />
-
           {todayList.length === 0 && (
-            <p className="py-4 text-[12px] text-faint sm:text-[13px]">
-              No birthdays today.
-            </p>
+            <p className="py-4 text-[12px] text-faint sm:text-[13px]">No birthdays today.</p>
           )}
-
-          {todayList.map(({ contact, date, year }) => {
-            const age = contact.birth_year ? year - contact.birth_year : null;
-            const first = contact.name.split(" ")[0] ?? contact.name;
-            const wish = `Happy birthday, ${first}! Hope your day is a good one.`;
-            return (
-              <div
-                key={contact.id}
-                className="border-b border-line/60 py-3 transition-colors hover:bg-[var(--row-hover)]"
-              >
-                <div className="flex items-start gap-4">
-                  <div className="w-12 shrink-0 font-mono text-[11px] leading-4 text-faint sm:text-[12px]">
-                    <div>
-                      {shortDate(contact.birth_month, contact.birth_day)}
-                    </div>
-                    <div>{weekday(date)}</div>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-start justify-between gap-3">
-                      <div>
-                        <div className="text-[14px] font-medium sm:text-[16px]">
-                          {contact.name}
-                        </div>
-                        <div className="mt-0.5 text-[12px] text-muted sm:text-[13px]">
-                          Friend{age ? ` · Turns ${age}` : ""}
-                        </div>
-                      </div>
-                      <div className="flex shrink-0 items-center gap-1.5 font-mono text-[11px] text-muted sm:text-[12px]">
-                        <span className="inline-block h-1.5 w-1.5 rounded-full border border-ring" />
-                        Today
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="hover:text-danger"
-                          onClick={() => askDelete(contact)}
-                        >
-                          Delete
-                        </Button>
-                      </div>
-                    </div>
-                    <p className="mt-2 text-[13px] text-ink/90 sm:text-[14px]">
-                      “{wish}”
-                    </p>
-                    <div className="mt-2 flex items-center gap-2">
-                      <a
-                        href={`https://wa.me/?text=${encodeURIComponent(wish)}`}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex h-8 items-center justify-center rounded-full bg-accent px-3 text-[12px] font-medium text-white transition duration-150 hover:scale-[1.04] hover:bg-accent-hover active:scale-[0.98] sm:text-[13px]"
-                      >
-                        Open in WhatsApp ↗
-                      </a>
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={() => {
-                          navigator.clipboard.writeText(wish);
-                          setToast("Wish copied");
-                        }}
-                      >
-                        Copy wish
-                      </Button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
+          {todayList.map(({ contact, date, year: nextYear }) => (
+            <TodayRow
+              key={contact.id}
+              contact={contact}
+              date={date}
+              year={nextYear}
+              done={isDone(contact, "send_wish")}
+              onDelete={() => askDelete(contact)}
+              onToggleWish={(done) => toggleComplete(contact, "send_wish", done)}
+              onCopyWish={copyWish}
+            />
+          ))}
 
           <SectionHeader label="02 / Coming up" right="Next 30 days" />
-
           {soonList.length === 0 && (
-            <p className="py-4 text-[12px] text-faint sm:text-[13px]">
-              No birthdays in the next 30 days.
-            </p>
+            <p className="py-4 text-[12px] text-faint sm:text-[13px]">No birthdays in the next 30 days.</p>
           )}
-
-          {soonList.map(({ contact, date, days, year }) => (
+          {soonList.map(({ contact, date, days, year: nextYear }) => (
             <BirthdayRow
               key={contact.id}
               contact={contact}
               date={date}
               days={days}
-              year={year}
+              year={nextYear}
               onDelete={() => askDelete(contact)}
+              onToggleGift={(done) => toggleComplete(contact, "order_gift", done)}
+              giftDone={isDone(contact, "order_gift")}
             />
           ))}
 
@@ -301,21 +229,19 @@ export function Home() {
             label="03 / Later"
             right={`${laterList.length} ${laterList.length === 1 ? "birthday" : "birthdays"}`}
           />
-
           {laterList.length === 0 && (
-            <p className="py-4 text-[12px] text-faint sm:text-[13px]">
-              No more birthdays ahead.
-            </p>
+            <p className="py-4 text-[12px] text-faint sm:text-[13px]">No more birthdays ahead.</p>
           )}
-
-          {laterList.map(({ contact, date, days, year }) => (
+          {laterList.map(({ contact, date, days, year: nextYear }) => (
             <BirthdayRow
               key={contact.id}
               contact={contact}
               date={date}
               days={days}
-              year={year}
+              year={nextYear}
               onDelete={() => askDelete(contact)}
+              onToggleGift={(done) => toggleComplete(contact, "order_gift", done)}
+              giftDone={isDone(contact, "order_gift")}
             />
           ))}
 
@@ -337,10 +263,7 @@ export function Home() {
       )}
 
       {showForm && (
-        <AddContactDialog
-          onClose={() => setShowForm(false)}
-          onSaved={(msg) => setToast(msg)}
-        />
+        <AddContactDialog onClose={() => setShowForm(false)} onSaved={(msg) => setToast(msg)} />
       )}
       {confirmDelete && (
         <ConfirmDialog

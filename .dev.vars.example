@@ -1,0 +1,7 @@
+# Copy to .dev.vars for local wrangler dev.
+# Leave CLERK_SECRET_KEY empty to run local dev mode (single 'local' user, no sign-in).
+# Production MUST set these via `wrangler secret put` and APP_ENV=production.
+CLERK_SECRET_KEY=
+CLERK_PUBLISHABLE_KEY=
+APP_URL="http://localhost:5173"
+APP_ENV="development"
