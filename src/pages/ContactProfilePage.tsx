@@ -197,6 +197,11 @@ export function ContactProfilePage({ id }: { id: number }) {
         {contact.tier} · {shortDate(contact.birth_month, contact.birth_day)}
         {age ? ` · Turns ${age}` : ""} · {weekday(info.date)} · In {info.days}d
       </p>
+      {contact.birth_month === 2 && contact.birth_day === 29 && (
+        <p className="mt-1 font-mono text-[11px] text-faint">
+          Leap day · observed {leapRule === "mar1" ? "Mar 1" : "Feb 28"} in non-leap years
+        </p>
+      )}
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <ChannelPicker value={channel} onChange={(c) => patch({ preferred_channel: c }, "Channel saved")} />

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api } from "../lib/api";
+import { api, API_BASE } from "../lib/api";
 import { Button } from "../components/ui/button";
 import { Input } from "../components/ui/input";
 import { PixelTitle } from "../components/ui/pixel-title";
@@ -12,8 +12,25 @@ type Me = {
     slug: string;
     timezone: string;
     leap_day_rule: "feb28" | "mar1";
+    ics_token: string;
   };
   devMode: boolean;
+};
+
+type ReminderLog = {
+  id: number;
+  contact_id: number;
+  contact_name: string | null;
+  year: number;
+  offset_days: number;
+  status: "pending" | "sent" | "failed";
+  error: string | null;
+  sent_at: string;
+};
+
+type ReminderStatus = {
+  logs: ReminderLog[];
+  summary: { sent: number; failed: number; pending: number };
 };
 
 const TIMEZONES = Intl.supportedValuesOf("timeZone");
@@ -34,9 +51,17 @@ export function SettingsPage() {
   const [timezone, setTimezone] = useState("UTC");
   const [leapRule, setLeapRule] = useState<"feb28" | "mar1">("feb28");
   const [slug, setSlug] = useState("");
+  const [status, setStatus] = useState<ReminderStatus | null>(null);
   const [error, setError] = useState("");
   const [toast, setToast] = useState("");
   const [saving, setSaving] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [rotating, setRotating] = useState(false);
+
+  async function loadStatus() {
+    const res = await api("/api/settings/reminders").catch(() => null);
+    if (res?.ok) setStatus(await res.json<ReminderStatus>());
+  }
 
   useEffect(() => {
     api("/api/me")
@@ -49,6 +74,7 @@ export function SettingsPage() {
         setSlug(d.user.slug);
       })
       .catch(() => setError("Could not load settings"));
+    loadStatus();
   }, []);
 
   useEffect(() => {
@@ -83,7 +109,50 @@ export function SettingsPage() {
     }
   }
 
+  async function copyIcs(url: string) {
+    try {
+      await navigator.clipboard.writeText(url);
+      setToast("Calendar link copied");
+    } catch {
+      setToast("Could not copy link");
+    }
+  }
+
+  async function rotateToken() {
+    if (rotating) return;
+    setRotating(true);
+    try {
+      const res = await api("/api/settings/ics-token/rotate", { method: "POST" });
+      const data = await res.json<{ token?: string; error?: string }>().catch(() => ({ token: undefined, error: undefined }));
+      if (!res.ok || !data.token) {
+        setToast(data.error ?? "Could not reset link");
+        return;
+      }
+      setMe((prev) => prev ? { ...prev, user: { ...prev.user, ics_token: data.token! } } : prev);
+      setToast("Old calendar link revoked");
+    } catch {
+      setToast("Could not reset link");
+    } finally {
+      setRotating(false);
+    }
+  }
+
+  async function sendTestReminder() {
+    if (testing) return;
+    setTesting(true);
+    try {
+      const res = await api("/api/settings/test-reminder", { method: "POST" });
+      const data = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
+      setToast(res.ok ? "Test email sent" : (data.error ?? "Could not send test email"));
+    } catch {
+      setToast("Could not send test email");
+    } finally {
+      setTesting(false);
+    }
+  }
+
   const publicUrl = `${window.location.origin}/u/${encodeURIComponent(slug)}`;
+  const icsUrl = me?.user.ics_token ? `${API_BASE}/api/calendar/${me.user.ics_token}.ics` : "";
 
   return (
     <>
@@ -100,7 +169,7 @@ export function SettingsPage() {
           <div className="space-y-4">
             <div>
               <p className="text-[12px] text-ink sm:text-[13px]">Timezone</p>
-              <p className="mt-0.5 text-[11px] text-faint">Used to determine when birthdays start.</p>
+              <p className="mt-0.5 text-[11px] text-faint">Used to determine when birthdays start and when 8:00 AM alerts fire.</p>
               <div className="mt-2">
                 <Select value={timezone} onValueChange={setTimezone} placeholder="Timezone">
                   {TIMEZONES.map((tz) => (
@@ -130,7 +199,60 @@ export function SettingsPage() {
           </div>
         </Section>
 
-        <Section label="02 / Your birthday link">
+        <Section label="02 / Calendar sync">
+          <p className="text-[12px] text-ink sm:text-[13px]">Private .ics subscription</p>
+          <p className="mt-0.5 text-[11px] text-faint">
+            Subscribe in Google Calendar, Apple Calendar, or Outlook. Anyone with this link can see the feed.
+          </p>
+          {icsUrl && (
+            <>
+              <p className="mt-2 font-mono text-[11px] text-faint">✓ Feed ready</p>
+              <div className="mt-2 break-all rounded-md bg-field px-3 py-2 font-mono text-[11px] text-ink sm:text-[12px]">
+                {icsUrl}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <Button type="button" size="sm" onClick={() => copyIcs(icsUrl)}>Copy link</Button>
+                <Button type="button" variant="ghost" size="sm" disabled={rotating} onClick={rotateToken}>
+                  {rotating ? "Resetting..." : "Reset link"}
+                </Button>
+              </div>
+            </>
+          )}
+        </Section>
+
+        <Section label="03 / Reminder delivery">
+          <p className="text-[12px] text-ink sm:text-[13px]">Email alerts at 8:00 AM</p>
+          <p className="mt-0.5 text-[11px] text-faint">
+            14 days before, 3 days before, and on the birthday.
+            {me && !me.user.email ? " Add an email to your Clerk account to receive them." : ""}
+          </p>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            <Button type="button" size="sm" disabled={testing || !me?.user.email} onClick={sendTestReminder}>
+              {testing ? "Sending..." : "Send test email"}
+            </Button>
+            {status && (
+              <span className="font-mono text-[11px] text-faint">
+                {status.summary.sent} sent · {status.summary.failed} failed · {status.summary.pending} pending
+              </span>
+            )}
+          </div>
+          {status && status.logs.length > 0 && (
+            <div className="mt-3 space-y-1.5 border-t border-line pt-2">
+              {status.logs.slice(0, 8).map((log) => (
+                <div key={log.id} className="flex items-center justify-between gap-2 font-mono text-[11px]">
+                  <span className="truncate text-muted">
+                    {log.contact_name ?? `Contact #${log.contact_id}`} · {log.offset_days}d
+                  </span>
+                  <span className={log.status === "failed" ? "text-danger" : "text-faint"}>
+                    {log.status}{log.error ? ` (${log.error.slice(0, 40)})` : ""}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </Section>
+
+        <Section label="04 / Your birthday link">
           <p className="text-[12px] text-ink sm:text-[13px]">Personal link</p>
           <p className="mt-0.5 text-[11px] text-faint">
             3-24 lowercase letters, numbers or hyphens. Friends submit to your Pending inbox.

@@ -6,6 +6,7 @@ export const DEFAULT_TIERS = ['Inner Circle', 'Family', 'Friend', 'Work'] as con
 export const tierSchema = z.string().trim().min(1, 'Tier name is required').max(40, 'Tier name max 40 chars')
 export const createTierSchema = z.object({ name: tierSchema })
 export const CHANNELS = ['whatsapp', 'telegram', 'sms'] as const
+export type Channel = (typeof CHANNELS)[number]
 export const LEAP_RULES = ['feb28', 'mar1'] as const
 export const RESERVED_SLUGS = new Set(['api', 'admin', 'settings', 'pending', 'link', 'u', 'local', 'me', 'contacts'])
 
@@ -22,7 +23,7 @@ export function isValidMonthDay(month: number, day: number, year?: number | null
     return true
 }
 
-const birthYear = z.number().int().min(1900)
+const birthYear = z.number().int().min(1800)
     .refine((y) => y <= new Date().getUTCFullYear(), 'Birth year cannot be in the future')
     .nullable()
 

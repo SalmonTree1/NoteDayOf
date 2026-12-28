@@ -12,6 +12,8 @@ export type Env = {
     CLERK_JWKS_URL?: string
     APP_URL?: string
     APP_ENV?: string
+    RESEND_API_KEY?: string
+    RESEND_FROM?: string
 }
 
 export type User = {
@@ -20,6 +22,12 @@ export type User = {
     slug: string
     timezone: string
     leap_day_rule: 'feb28' | 'mar1'
+    ics_token: string
+}
+
+export function randomToken(): string {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 export type AppEnv = { Bindings: Env; Variables: { user: User } }
@@ -55,8 +63,8 @@ async function defaultSlug(userId: string, email: string | null): Promise<string
 
 export async function upsertUser(env: Env, id: string, email: string | null): Promise<User> {
     const slug = await defaultSlug(id, email)
-    const created = await env.DB.prepare('INSERT OR IGNORE INTO users (id, email, slug) VALUES (?, ?, ?)')
-        .bind(id, email, slug)
+    const created = await env.DB.prepare('INSERT OR IGNORE INTO users (id, email, slug, ics_token) VALUES (?, ?, ?, ?)')
+        .bind(id, email, slug, randomToken())
         .run()
     if (created.meta.changes) {
         // Seed default tiers only on first user creation (idempotent, no extra writes later).
@@ -64,7 +72,7 @@ export async function upsertUser(env: Env, id: string, email: string | null): Pr
             env.DB.prepare('INSERT OR IGNORE INTO tiers (user_id, name) VALUES (?, ?)').bind(id, name),
         ))
     }
-    const row = await env.DB.prepare('SELECT id, email, slug, timezone, leap_day_rule FROM users WHERE id = ?')
+    const row = await env.DB.prepare('SELECT id, email, slug, timezone, leap_day_rule, ics_token FROM users WHERE id = ?')
         .bind(id)
         .first<User>()
     if (!row) throw new HttpError('Failed to load user', 500)

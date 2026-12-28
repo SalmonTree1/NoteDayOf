@@ -1,17 +1,25 @@
 import { Hono } from 'hono'
-import type { AppEnv } from './auth'
+import type { AppEnv, Env } from './auth'
 import { authMiddleware, corsMiddleware } from './middleware'
 import contactsRoutes from './routes/contacts'
 import publicRoutes from './routes/public'
 import tiersRoutes from './routes/tiers'
+import calendarRoutes from './routes/calendar'
+import settingsRoutes from './routes/settings'
+import importRoutes from './routes/import'
+import { runReminders } from './cron'
 import { tierExists } from './db/tiers'
 import { createContactSchema, RESERVED_SLUGS, settingsSchema, validateJson } from './validation'
 
 const app = new Hono<AppEnv>()
 
 app.use('*', corsMiddleware)
-// Only /api/public/* is unauthenticated; all other /api/* routes require a verified Clerk session.
-app.use('/api/*', (c, next) => c.req.path.startsWith('/api/public/') ? next() : authMiddleware(c, next))
+// /api/public/* uses a honeypot + D1 rate limit; /api/calendar/* uses a 128-bit token in the URL.
+// All other /api/* routes require a verified Clerk session.
+app.use('/api/*', (c, next) =>
+    c.req.path.startsWith('/api/public/') || c.req.path.startsWith('/api/calendar/')
+        ? next()
+        : authMiddleware(c, next))
 
 app.get('/api/me', (c) => {
     const user = c.get('user')
@@ -129,12 +137,15 @@ app.delete('/api/tags/:id', async (c) => {
 })
 
 app.route('/api/contacts', contactsRoutes)
+app.route('/api/contacts/import', importRoutes)
 app.route('/api/tiers', tiersRoutes)
+app.route('/api', settingsRoutes)
+app.route('/api', calendarRoutes)
 app.route('/api', publicRoutes)
 
 export default {
     fetch: app.fetch,
-    scheduled: async () => {
-        // Slice 4: cron reminders not enabled yet.
+    scheduled: async (_controller: ScheduledController, env: Env, ctx: ExecutionContext) => {
+        ctx.waitUntil(runReminders(env))
     },
 }

@@ -2,11 +2,13 @@ import { useEffect, useState } from "react";
 import { api } from "../lib/api";
 import { Button } from "../components/ui/button";
 import { PixelTitle } from "../components/ui/pixel-title";
+import { ImportBox } from "../components/ImportBox";
 
 export function LinkPage() {
   const [copied, setCopied] = useState(false);
   const [slug, setSlug] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
 
   useEffect(() => {
     api("/api/me")
@@ -17,6 +19,12 @@ export function LinkPage() {
       })
       .catch(() => setError("Could not load your link"));
   }, []);
+
+  useEffect(() => {
+    if (!toast) return;
+    const timer = setTimeout(() => setToast(""), 2600);
+    return () => clearTimeout(timer);
+  }, [toast]);
 
   const url = slug ? `${window.location.origin}/u/${encodeURIComponent(slug)}` : "";
 
@@ -64,10 +72,19 @@ export function LinkPage() {
             </div>
           </>
         )}
-        <p className="mt-6 border-t border-line pt-3 font-mono text-[11px] text-faint sm:text-[12px]">
-          Submissions wait in your Pending Inbox. Bulk .csv / .ics import is Slice 5.
+        <ImportBox onToast={setToast} />
+        <p className="mt-4 border-t border-line pt-3 font-mono text-[11px] text-faint sm:text-[12px]">
+          Submissions wait in your Pending Inbox. Public form guarded by honeypot + 20/hour rate limit.
         </p>
       </div>
+
+      {toast && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[70] flex justify-center px-4">
+          <div className="animate-pop rounded-full border border-line bg-panel px-3 py-2 font-mono text-[11px] text-ink shadow-2xl sm:text-[12px]">
+            {toast}
+          </div>
+        </div>
+      )}
     </>
   );
 }

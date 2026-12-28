@@ -12,6 +12,16 @@ export function openRow(e: MouseEvent, id: number) {
   navigate(`/contacts/${id}`);
 }
 
+// Mirrors the cron schedule (14d / 3d / 0d, or a custom lead); muted contacts get no badge.
+export function reminderMilestone(contact: Contact, days: number): string | null {
+  if (contact.reminder_lead_days === 0) return null;
+  const lead = contact.reminder_lead_days ?? 14;
+  if (days === 0) return "0d · wish";
+  if (days === 3) return "3d · prep";
+  if (days === lead) return `${lead}d · gift`;
+  return null;
+}
+
 export function SectionHeader({ label, right }: { label: string; right: string }) {
   return (
     <div className="mt-6 flex items-center justify-between border-b border-line pb-2">
@@ -85,6 +95,7 @@ export function BirthdayRow({
   busy?: boolean;
 }) {
   const age = contact.birth_year ? year - contact.birth_year : null;
+  const milestone = reminderMilestone(contact, days);
   return (
     <div
       onClick={(e) => openRow(e, contact.id)}
@@ -100,6 +111,9 @@ export function BirthdayRow({
       </div>
       <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11px] text-muted sm:text-[12px]">
         <span>In {days}d</span>
+        {milestone && (
+          <span className="rounded-full bg-pill px-2 py-0.5 font-mono text-[10px] text-ink">{milestone}</span>
+        )}
         {contact.reminder_lead_days !== 0 && days <= (contact.reminder_lead_days ?? 14) && (
           <AnimatedSubscribeButton
             label="Order Gift"
@@ -141,6 +155,7 @@ export function TodayRow({
   const channel = contact.preferred_channel ?? "whatsapp";
   const href = wishLink(channel, contact.phone ?? "", contact.telegram ?? "", wish);
   const channelLabel = channel === "telegram" ? "Telegram" : channel === "sms" ? "SMS" : "WhatsApp";
+  const milestone = reminderMilestone(contact, 0);
 
   return (
     <div
@@ -160,6 +175,9 @@ export function TodayRow({
             <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11px] text-muted sm:text-[12px]">
               <span className="inline-block h-1.5 w-1.5 rounded-full border border-ring" />
               Today
+              {milestone && (
+                <span className="rounded-full bg-pill px-2 py-0.5 font-mono text-[10px] text-ink">{milestone}</span>
+              )}
               <Button variant="ghost" size="sm" disabled={busy} className="hover:text-danger" onClick={onDelete}>
                 Delete
               </Button>
