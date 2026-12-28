@@ -6,11 +6,12 @@ import { YearSelect } from "./ui/year-select";
 import { Select, SelectItem } from "./ui/select";
 import { Button } from "./ui/button";
 import { MONTHS, MONTH_NUMBERS } from "../lib/dates";
-
 export function AddContactDialog({
+  tiers,
   onClose,
   onSaved,
 }: {
+  tiers: string[];
   onClose: () => void;
   onSaved: (message: string) => void;
 }) {
@@ -20,27 +21,30 @@ export function AddContactDialog({
     day: "",
     year: "",
     notes: "",
+    tier: tiers.find((t) => t.toLowerCase() === "friend") ?? tiers[0] ?? "Friend",
   });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
 
   async function submit(e: FormEvent, close: () => void) {
     e.preventDefault();
+    if (saving) return;
     setSaving(true);
     setError("");
     try {
-      const res = await api("/contacts", {
+      const res = await api("/api/contacts", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: form.name.trim(),
           birth_month: Number(form.month),
           birth_day: Number(form.day),
           birth_year: form.year ? Number(form.year) : null,
           notes: form.notes.trim(),
+          tier: form.tier,
+          reminder_lead_days: null,
         }),
       });
-      const data = await res.json<{ error?: string }>();
+      const data = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
       if (!res.ok) throw new Error(data.error ?? "Could not save");
       onSaved("Contact saved");
       close();
@@ -85,6 +89,15 @@ export function AddContactDialog({
               />
               <YearSelect value={form.year} onChange={(year) => setForm({ ...form, year })} />
             </div>
+            <Select
+              value={form.tier}
+              onValueChange={(tier) => setForm({ ...form, tier })}
+              placeholder="Tier"
+            >
+              {tiers.map((tier) => (
+                <SelectItem key={tier} value={tier}>{tier}</SelectItem>
+              ))}
+            </Select>
             <Input
               placeholder="Notes (optional)"
               value={form.notes}

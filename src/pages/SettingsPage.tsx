@@ -68,6 +68,8 @@ export function SettingsPage() {
       });
       const data = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
       if (!res.ok) throw new Error(data.error ?? "Could not save");
+      // Lock in the user's explicit timezone choice (including UTC) against first-load sync.
+      localStorage.setItem("notedayof-tz-init", "1");
       setToast("Settings saved");
       const refreshed = await api("/api/me").then((r) => (r.ok ? r.json<Me>() : null));
       if (refreshed) {
@@ -135,9 +137,13 @@ export function SettingsPage() {
           </p>
           <div className="mt-2 flex items-center gap-2">
             <Input value={slug} onChange={(e) => setSlug(e.target.value)} placeholder="your-slug" />
-            <Button type="button" size="sm" className="whitespace-nowrap shrink-0" onClick={() => {
-              navigator.clipboard.writeText(publicUrl);
-              setToast("Link copied");
+            <Button type="button" size="sm" className="whitespace-nowrap shrink-0" onClick={async () => {
+              try {
+                await navigator.clipboard.writeText(publicUrl);
+                setToast("Link copied");
+              } catch {
+                setToast("Could not copy link");
+              }
             }}>
               Copy link
             </Button>

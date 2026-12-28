@@ -9,20 +9,23 @@ export function AnimatedSubscribeButton({
   doneLabel,
   done,
   onClick,
+  disabled = false,
   className = "",
 }: {
   label: string;
   doneLabel: string;
   done: boolean;
   onClick: () => void;
+  disabled?: boolean;
   className?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       aria-pressed={done}
-      className={`relative inline-flex h-6 shrink-0 items-center justify-center overflow-hidden whitespace-nowrap rounded-full px-2 font-mono text-[10px] transition duration-150 hover:scale-[1.04] active:scale-[0.98] focus-visible:outline-1 focus-visible:outline-faint sm:text-[11px] ${
+      className={`relative inline-flex h-6 shrink-0 items-center justify-center overflow-hidden whitespace-nowrap rounded-full px-2 font-mono text-[10px] transition duration-150 hover:scale-[1.04] active:scale-[0.98] focus-visible:outline-1 focus-visible:outline-faint disabled:pointer-events-none disabled:opacity-50 sm:text-[11px] ${
         done ? "bg-pill text-ink" : "bg-accent text-white hover:bg-accent-hover"
       } ${className}`}
     >

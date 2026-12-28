@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { ClerkProvider, SignInButton, UserButton, useAuth } from "@clerk/react";
-import { Shell, Stub } from "./components/Shell";
+import { Shell } from "./components/Shell";
 import { Home } from "./components/Home";
 import { PixelTitle } from "./components/ui/pixel-title";
 import { Button } from "./components/ui/button";
@@ -10,24 +10,13 @@ import { PublicLinkPage } from "./pages/PublicLinkPage";
 import { LinkPage } from "./pages/LinkPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { api, setTokenGetter } from "./lib/api";
+import { clerkAppearance } from "./lib/clerk-appearance";
 import { navigate } from "./lib/nav";
 import type { Theme } from "./lib/types";
 
 const CLERK_KEY = import.meta.env.VITE_CLERK_PUBLISHABLE_KEY as string | undefined;
 
-function ClerkGate() {
-  const { getToken, isLoaded, isSignedIn } = useAuth();
-  useEffect(() => {
-    setTokenGetter(getToken);
-    return () => setTokenGetter(null);
-  }, [getToken]);
-  if (!isLoaded) {
-    return <p className="p-8 font-mono text-[11px] text-faint">Loading...</p>;
-  }
-  return isSignedIn ? <AppContent accountSlot={<UserButton />} /> : <SignedOutView />;
-}
-
-function AppContent({ accountSlot }: { accountSlot?: ReactNode }) {
+function useTheme() {
   const [theme, setTheme] = useState<Theme>(() =>
     localStorage.getItem("notedayof-theme") === "light" ? "light" : "dark",
   );
@@ -35,7 +24,59 @@ function AppContent({ accountSlot }: { accountSlot?: ReactNode }) {
   useEffect(() => {
     localStorage.setItem("notedayof-theme", theme);
   }, [theme]);
+  return { theme, toggle: () => setTheme(theme === "dark" ? "light" : "dark") };
+}
 
+// Brand-new accounts default to the browser's IANA zone once, so countdowns match the device.
+// localStorage flag prevents overwriting an explicit UTC choice in Settings on later visits.
+function syncDefaultTimezone() {
+  if (localStorage.getItem("notedayof-tz-init")) return;
+  api("/api/me")
+    .then((r) => (r.ok ? r.json<{ user?: { timezone?: string } }>() : null))
+    .then((d) => {
+      if (d?.user?.timezone !== "UTC") {
+        localStorage.setItem("notedayof-tz-init", "1");
+        return;
+      }
+      const zone = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      if (!zone || zone === "UTC") {
+        localStorage.setItem("notedayof-tz-init", "1");
+        return;
+      }
+      return api("/api/me/settings", {
+        method: "PATCH",
+        body: JSON.stringify({ timezone: zone }),
+      }).then(() => localStorage.setItem("notedayof-tz-init", "1"));
+    })
+    .catch(() => {});
+}
+
+function ClerkGate({ theme, onToggleTheme }: { theme: Theme; onToggleTheme: () => void }) {
+  const { getToken, isLoaded, isSignedIn } = useAuth();
+  const isPublicLink = window.location.pathname.startsWith("/u/");
+  useEffect(() => {
+    setTokenGetter(getToken);
+    return () => setTokenGetter(null);
+  }, [getToken]);
+  // Public magic links must work without signing in, even when Clerk is configured.
+  if (isPublicLink) return <AppContent theme={theme} onToggleTheme={onToggleTheme} />;
+  if (!isLoaded) return <SignedOutView theme={theme} onToggleTheme={onToggleTheme} loading />;
+  return isSignedIn ? (
+    <AppContent theme={theme} onToggleTheme={onToggleTheme} accountSlot={<UserButton />} />
+  ) : (
+    <SignedOutView theme={theme} onToggleTheme={onToggleTheme} />
+  );
+}
+
+function AppContent({
+  theme,
+  onToggleTheme,
+  accountSlot,
+}: {
+  theme: Theme;
+  onToggleTheme: () => void;
+  accountSlot?: ReactNode;
+}) {
   const [path, setPath] = useState(window.location.pathname);
   const [inboxCount, setInboxCount] = useState(0);
   useEffect(() => {
@@ -47,16 +88,20 @@ function AppContent({ accountSlot }: { accountSlot?: ReactNode }) {
     }
     function onPopState() {
       setPath(window.location.pathname);
+      window.scrollTo(0, 0);
     }
     function onInternalLink(e: MouseEvent) {
       const a = (e.target as HTMLElement).closest("a[href]") as HTMLAnchorElement | null;
-      if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target === "_blank") return;
+      if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || a.target === "_blank" || a.hasAttribute("download")) return;
       const url = new URL(a.href);
       if (url.origin !== window.location.origin) return;
       e.preventDefault();
       navigate(url.pathname);
     }
-    refreshCount();
+    if (!window.location.pathname.startsWith("/u/")) {
+      refreshCount();
+      syncDefaultTimezone();
+    }
     window.addEventListener("popstate", onPopState);
     window.addEventListener("nav-changed", onPopState);
     document.addEventListener("click", onInternalLink);
@@ -82,8 +127,18 @@ function AppContent({ accountSlot }: { accountSlot?: ReactNode }) {
     content = <SettingsPage />;
   } else if (contactId !== null && Number.isInteger(contactId) && contactId > 0) {
     content = <ContactProfilePage id={contactId} />;
-  } else {
+  } else if (path === "/") {
     content = <Home />;
+  } else {
+    content = (
+      <>
+        <PixelTitle text="Not found" />
+        <p className="mt-2 text-[13px] text-muted sm:text-[14px]">That page doesn&apos;t exist.</p>
+        <div className="mt-5">
+          <Button size="sm" onClick={() => navigate("/")}>Back to Up Next</Button>
+        </div>
+      </>
+    );
   }
 
   return (
@@ -91,7 +146,7 @@ function AppContent({ accountSlot }: { accountSlot?: ReactNode }) {
       path={path}
       publicLink={slug !== null}
       theme={theme}
-      onToggleTheme={() => setTheme(theme === "dark" ? "light" : "dark")}
+      onToggleTheme={onToggleTheme}
       inboxCount={inboxCount}
       accountSlot={accountSlot}
     >
@@ -100,9 +155,17 @@ function AppContent({ accountSlot }: { accountSlot?: ReactNode }) {
   );
 }
 
-function SignedOutView() {
+function SignedOutView({
+  theme,
+  onToggleTheme,
+  loading = false,
+}: {
+  theme: Theme;
+  onToggleTheme: () => void;
+  loading?: boolean;
+}) {
   return (
-    <Shell theme="dark" onToggleTheme={() => {}} inboxCount={0}>
+    <Shell theme={theme} onToggleTheme={onToggleTheme} signedOut inboxCount={0}>
       <p className="font-mono text-[11px] uppercase tracking-wider text-faint sm:text-[12px]">
         Your people, remembered
       </p>
@@ -110,23 +173,28 @@ function SignedOutView() {
       <p className="mt-2 text-[13px] text-muted sm:text-[14px]">
         Sign in to keep birthdays, notes, and wishes in one quiet place.
       </p>
-      <div className="mt-6">
-        <SignInButton mode="modal">
-          <Button size="sm">Sign in to continue →</Button>
-        </SignInButton>
-      </div>
+      {loading ? (
+        <p className="mt-6 font-mono text-[11px] text-faint sm:text-[12px]">Checking session...</p>
+      ) : (
+        <div className="mt-6">
+          <SignInButton mode="modal">
+            <Button size="sm">Sign in to continue →</Button>
+          </SignInButton>
+        </div>
+      )}
     </Shell>
   );
 }
 
 export default function App() {
+  const { theme, toggle } = useTheme();
   if (!CLERK_KEY) {
     // Local development only. Production fails closed if Clerk keys are absent.
-    return <AppContent />;
+    return <AppContent theme={theme} onToggleTheme={toggle} />;
   }
   return (
-    <ClerkProvider publishableKey={CLERK_KEY}>
-      <ClerkGate />
+    <ClerkProvider publishableKey={CLERK_KEY} appearance={clerkAppearance}>
+      <ClerkGate theme={theme} onToggleTheme={toggle} />
     </ClerkProvider>
   );
 }

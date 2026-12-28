@@ -1,26 +1,14 @@
 import { Hono } from 'hono'
 import type { AppEnv } from '../auth'
+import { tierExists } from '../db/tiers'
+import { completeSchema, giftSchema, ideaSchema, isValidMonthDay, patchContactSchema, validateJson } from '../validation'
 
 const app = new Hono<AppEnv>()
-const ALLOWED_CHANNELS = ['whatsapp', 'telegram', 'sms']
 
-function cleanTags(input: unknown): string[] | null {
-    if (!Array.isArray(input)) return null
-    const tags: string[] = []
-    for (const item of input) {
-        if (typeof item !== 'string') return null
-        const name = item.trim()
-        if (!name || name.length > 40) return null
-        if (!tags.some((t) => t.toLowerCase() === name.toLowerCase())) tags.push(name)
-    }
-    return tags.length > 10 ? null : tags
-}
-
-async function ownsContact(db: D1Database, contactId: number, userId: string): Promise<boolean> {
-    const row = await db.prepare('SELECT id FROM contacts WHERE id = ? AND user_id = ?')
+async function ownedContact(db: D1Database, contactId: number, userId: string) {
+    return db.prepare('SELECT id, birth_month, birth_day FROM contacts WHERE id = ? AND user_id = ?')
         .bind(contactId, userId)
-        .first()
-    return Boolean(row)
+        .first<{ id: number; birth_month: number; birth_day: number }>()
 }
 
 app.get('/:id', async (c) => {
@@ -29,7 +17,7 @@ app.get('/:id', async (c) => {
     if (!Number.isInteger(id) || id < 1) return c.json({ error: 'Invalid id' }, 400)
 
     const contact = await c.env.DB
-        .prepare('SELECT id, name, birth_month, birth_day, birth_year, notes, phone, telegram, preferred_channel FROM contacts WHERE id = ? AND user_id = ?')
+        .prepare('SELECT id, name, birth_month, birth_day, birth_year, notes, phone, telegram, preferred_channel, tier, reminder_lead_days FROM contacts WHERE id = ? AND user_id = ?')
         .bind(id, userId)
         .first()
     if (!contact) return c.json({ error: 'Not found' }, 404)
@@ -50,61 +38,37 @@ app.get('/:id', async (c) => {
     })
 })
 
-app.patch('/:id', async (c) => {
+app.patch('/:id', validateJson(patchContactSchema), async (c) => {
     const userId = c.get('user').id
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id) || id < 1) return c.json({ error: 'Invalid id' }, 400)
-    if (!(await ownsContact(c.env.DB, id, userId))) return c.json({ error: 'Not found' }, 404)
+    const existing = await ownedContact(c.env.DB, id, userId)
+    if (!existing) return c.json({ error: 'Not found' }, 404)
 
-    let body: Record<string, unknown>
-    try {
-        body = await c.req.json<Record<string, unknown>>()
-    } catch {
-        return c.json({ error: 'Invalid JSON' }, 400)
+    const body = c.req.valid('json')
+    if (body.birth_year !== undefined && !isValidMonthDay(existing.birth_month, existing.birth_day, body.birth_year)) {
+        return c.json({ error: 'Invalid birth date for that year' }, 400)
     }
-
+    if (body.tier !== undefined && !(await tierExists(c.env.DB, userId, body.tier))) {
+        return c.json({ error: 'Unknown tier' }, 400)
+    }
     const fields: string[] = []
     const values: unknown[] = []
-    if (typeof body.name === 'string' && body.name.trim()) {
-        fields.push('name = ?')
-        values.push(body.name.trim().slice(0, 80))
-    }
-    if (typeof body.notes === 'string') {
-        fields.push('notes = ?')
-        values.push(body.notes.trim().slice(0, 2000))
-    }
-    if (typeof body.phone === 'string') {
-        fields.push('phone = ?')
-        values.push(body.phone.trim().slice(0, 40))
-    }
-    if (typeof body.telegram === 'string') {
-        fields.push('telegram = ?')
-        values.push(body.telegram.trim().slice(0, 64))
-    }
-    if (typeof body.preferred_channel === 'string' && ALLOWED_CHANNELS.includes(body.preferred_channel)) {
-        fields.push('preferred_channel = ?')
-        values.push(body.preferred_channel)
-    }
-    if (body.birth_year === null || typeof body.birth_year === 'number') {
-        const year = body.birth_year
-        if (year !== null && (!Number.isInteger(year) || (year as number) < 1900 || (year as number) > new Date().getUTCFullYear())) {
-            return c.json({ error: 'Invalid birth_year' }, 400)
-        }
-        fields.push('birth_year = ?')
-        values.push(year)
-    }
-
-    let tags: string[] | null = null
-    if (body.tags !== undefined) {
-        tags = cleanTags(body.tags)
-        if (tags === null) return c.json({ error: 'tags must be an array of up to 10 short names' }, 400)
-    }
+    if (body.name !== undefined) { fields.push('name = ?'); values.push(body.name) }
+    if (body.notes !== undefined) { fields.push('notes = ?'); values.push(body.notes) }
+    if (body.phone !== undefined) { fields.push('phone = ?'); values.push(body.phone) }
+    if (body.telegram !== undefined) { fields.push('telegram = ?'); values.push(body.telegram) }
+    if (body.preferred_channel !== undefined) { fields.push('preferred_channel = ?'); values.push(body.preferred_channel) }
+    if (body.birth_year !== undefined) { fields.push('birth_year = ?'); values.push(body.birth_year) }
+    if (body.tier !== undefined) { fields.push('tier = ?'); values.push(body.tier) }
+    if (body.reminder_lead_days !== undefined) { fields.push('reminder_lead_days = ?'); values.push(body.reminder_lead_days) }
 
     const statements: D1PreparedStatement[] = []
     if (fields.length > 0) {
         statements.push(c.env.DB.prepare(`UPDATE contacts SET ${fields.join(', ')} WHERE id = ? AND user_id = ?`).bind(...values, id, userId))
     }
-    if (tags !== null) {
+    if (body.tags !== undefined) {
+        const tags = [...new Map(body.tags.map((t) => [t.toLowerCase(), t])).values()]
         statements.push(c.env.DB.prepare('DELETE FROM contact_tags WHERE contact_id = ? AND user_id = ?').bind(id, userId))
         for (const tag of tags) {
             statements.push(
@@ -120,20 +84,17 @@ app.patch('/:id', async (c) => {
     return c.json({ ok: true })
 })
 
-app.post('/:id/ideas', async (c) => {
+app.post('/:id/ideas', validateJson(ideaSchema), async (c) => {
     const userId = c.get('user').id
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id) || id < 1) return c.json({ error: 'Invalid id' }, 400)
-    if (!(await ownsContact(c.env.DB, id, userId))) return c.json({ error: 'Not found' }, 404)
 
-    const body = await c.req.json<{ title?: string }>().catch(() => null)
-    const title = typeof body?.title === 'string' ? body.title.trim() : ''
-    if (!title || title.length > 120) return c.json({ error: 'title required (max 120 chars)' }, 400)
-
+    // INSERT ... SELECT gates on ownership atomically (no TOCTOU with a concurrent delete).
     const result = await c.env.DB
-        .prepare('INSERT INTO gift_ideas (contact_id, title, user_id) VALUES (?, ?, ?)')
-        .bind(id, title, userId)
+        .prepare('INSERT INTO gift_ideas (contact_id, title, user_id) SELECT ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?')
+        .bind(id, c.req.valid('json').title, userId, id, userId)
         .run()
+    if (!result.meta.changes) return c.json({ error: 'Not found' }, 404)
     return c.json({ id: result.meta.last_row_id }, 201)
 })
 
@@ -146,24 +107,17 @@ app.delete('/ideas/:id', async (c) => {
     return c.json({ deleted: id })
 })
 
-app.post('/:id/gifts', async (c) => {
+app.post('/:id/gifts', validateJson(giftSchema), async (c) => {
     const userId = c.get('user').id
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id) || id < 1) return c.json({ error: 'Invalid id' }, 400)
-    if (!(await ownsContact(c.env.DB, id, userId))) return c.json({ error: 'Not found' }, 404)
 
-    const body = await c.req.json<{ title?: string; gifted_year?: number | null }>().catch(() => null)
-    const title = typeof body?.title === 'string' ? body.title.trim() : ''
-    const year = body?.gifted_year == null ? null : Number(body.gifted_year)
-    if (!title || title.length > 120) return c.json({ error: 'title required (max 120 chars)' }, 400)
-    if (year !== null && (!Number.isInteger(year) || year < 1900 || year > new Date().getUTCFullYear())) {
-        return c.json({ error: 'Invalid gifted_year' }, 400)
-    }
-
+    const { title, gifted_year } = c.req.valid('json')
     const result = await c.env.DB
-        .prepare('INSERT INTO past_gifts (contact_id, title, gifted_year, user_id) VALUES (?, ?, ?, ?)')
-        .bind(id, title, year, userId)
+        .prepare('INSERT INTO past_gifts (contact_id, title, gifted_year, user_id) SELECT ?, ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?')
+        .bind(id, title, gifted_year, userId, id, userId)
         .run()
+    if (!result.meta.changes) return c.json({ error: 'Not found' }, 404)
     return c.json({ id: result.meta.last_row_id }, 201)
 })
 
@@ -176,22 +130,21 @@ app.delete('/gifts/:id', async (c) => {
     return c.json({ deleted: id })
 })
 
-app.post('/:id/complete', async (c) => {
+app.post('/:id/complete', validateJson(completeSchema), async (c) => {
     const userId = c.get('user').id
     const id = Number(c.req.param('id'))
     if (!Number.isInteger(id) || id < 1) return c.json({ error: 'Invalid id' }, 400)
-    if (!(await ownsContact(c.env.DB, id, userId))) return c.json({ error: 'Not found' }, 404)
+    if (!(await ownedContact(c.env.DB, id, userId))) return c.json({ error: 'Not found' }, 404)
 
-    const body = await c.req.json<{ action?: string; year?: number; done?: boolean }>().catch(() => null)
-    const action = body?.action
-    const year = body?.year ?? new Date().getUTCFullYear()
-    if (action !== 'order_gift' && action !== 'send_wish') return c.json({ error: 'Invalid action' }, 400)
-    if (!Number.isInteger(year) || year < 2020 || year > 2100) return c.json({ error: 'Invalid year' }, 400)
-
-    const sql = body?.done === false
-        ? 'DELETE FROM completions WHERE contact_id = ? AND user_id = ? AND year = ? AND action = ?'
-        : 'INSERT OR IGNORE INTO completions (contact_id, user_id, year, action) VALUES (?, ?, ?, ?)'
-    await c.env.DB.prepare(sql).bind(id, userId, year, action).run()
+    const body = c.req.valid('json')
+    const year = body.year ?? new Date().getUTCFullYear()
+    if (body.done === false) {
+        await c.env.DB.prepare('DELETE FROM completions WHERE contact_id = ? AND user_id = ? AND year = ? AND action = ?')
+            .bind(id, userId, year, body.action).run()
+    } else {
+        await c.env.DB.prepare('INSERT OR IGNORE INTO completions (contact_id, user_id, year, action) SELECT ?, ?, ?, ? FROM contacts WHERE id = ? AND user_id = ?')
+            .bind(id, userId, year, body.action, id, userId).run()
+    }
     return c.json({ ok: true })
 })
 

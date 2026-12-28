@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { api } from "../lib/api";
-import { nextBirthday, SHORT_MONTHS, shortDate } from "../lib/dates";
-import type { ConfirmTarget, Contact } from "../lib/types";
+import { localToday, MONTHS, nextBirthday, SHORT_MONTHS, shortDate, type LeapRule } from "../lib/dates";
+import type { ConfirmTarget, Contact, TierRow } from "../lib/types";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
 import { PixelTitle } from "./ui/pixel-title";
-import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from "./ui/context-menu";
 import { AddContactDialog } from "./AddContactDialog";
+import { TierManagerDialog } from "./TierManagerDialog";
 import { ConfirmDialog } from "./ConfirmDialog";
 import { BirthdayRow, FeedSkeleton, SectionHeader, TodayRow } from "./FeedParts";
 
@@ -20,15 +20,29 @@ function Toast({ message }: { message: string }) {
   );
 }
 
+function matchesSearch(contact: Contact, query: string) {
+  const q = query.trim().toLowerCase();
+  if (!q) return true;
+  if (contact.name.toLowerCase().includes(q)) return true;
+  const month = MONTHS[contact.birth_month - 1] ?? "";
+  return month.toLowerCase().includes(q) ||
+    (SHORT_MONTHS[contact.birth_month - 1] ?? "").toLowerCase() === q ||
+    String(contact.birth_month) === q;
+}
+
 export function Home() {
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [loading, setLoading] = useState(true);
   const [showForm, setShowForm] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<ConfirmTarget | null>(null);
   const [toast, setToast] = useState("");
-  const [tagFilter, setTagFilter] = useState("All");
+  const [tierFilter, setTierFilter] = useState<string>("All");
   const [search, setSearch] = useState("");
-  const [tagIds, setTagIds] = useState<{ id: number; name: string }[]>([]);
+  const [tiers, setTiers] = useState<TierRow[]>([]);
+  const [showTiers, setShowTiers] = useState(false);
+  const [timeZone, setTimeZone] = useState("UTC");
+  const [leapRule, setLeapRule] = useState<LeapRule>("feb28");
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     if (!toast) return;
@@ -38,12 +52,15 @@ export function Home() {
 
   async function load() {
     try {
-      const [res, tagRes] = await Promise.all([api("/api/contacts"), api("/api/tags")]);
+      const [res, tierRes, meRes] = await Promise.all([api("/api/contacts"), api("/api/tiers"), api("/api/me")]);
       if (!res.ok) throw new Error("Could not load contacts");
       const data = await res.json<{ contacts?: Contact[] }>();
-      const tags = await tagRes.json<{ tags?: { id: number; name: string }[] }>().catch(() => ({ tags: [] }));
+      const tierData = await tierRes.json<{ tiers?: TierRow[] }>().catch(() => ({ tiers: [] }));
+      const me = await meRes.json<{ user?: { timezone?: string; leap_day_rule?: LeapRule } }>().catch(() => ({ user: undefined }));
       setContacts(data.contacts ?? []);
-      setTagIds(tags.tags ?? []);
+      setTiers(tierData.tiers ?? []);
+      if (me.user?.timezone) setTimeZone(me.user.timezone);
+      if (me.user?.leap_day_rule) setLeapRule(me.user.leap_day_rule);
     } catch {
       setToast("Could not load contacts");
     } finally {
@@ -56,6 +73,8 @@ export function Home() {
   }, []);
 
   async function removeContact(target: ConfirmTarget, close: () => void) {
+    if (busy) return;
+    setBusy(true);
     try {
       const res = await api(`/api/contacts/${target.id}`, { method: "DELETE" });
       if (!res.ok) throw new Error("Could not delete contact");
@@ -65,62 +84,60 @@ export function Home() {
     } catch {
       close();
       setToast("Could not delete contact");
+    } finally {
+      setBusy(false);
     }
-  }
-
-  async function deleteTag(tagId: number, name: string) {
-    const res = await api(`/api/tags/${tagId}`, { method: "DELETE" });
-    if (!res.ok) {
-      setToast("Could not delete tag");
-      return;
-    }
-    if (tagFilter.toLowerCase() === name.toLowerCase()) setTagFilter("All");
-    setToast("Tag deleted everywhere");
-    await load();
   }
 
   async function toggleComplete(contact: Contact, action: string, done: boolean) {
-    const res = await api(`/api/contacts/${contact.id}/complete`, {
-      method: "POST",
-      body: JSON.stringify({ action, year: new Date().getFullYear(), done }),
-    });
-    if (!res.ok) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const year = localToday(timeZone).year;
+      const res = await api(`/api/contacts/${contact.id}/complete`, {
+        method: "POST",
+        body: JSON.stringify({ action, year, done }),
+      });
+      if (!res.ok) {
+        setToast("Could not update action");
+        return;
+      }
+      setContacts((prev) =>
+        prev.map((c) => {
+          if (c.id !== contact.id) return c;
+          const other = (c.completions ?? []).filter((x) => !(x.year === year && x.action === action));
+          return { ...c, completions: done ? [...other, { year, action }] : other };
+        }),
+      );
+    } catch {
       setToast("Could not update action");
-      return;
+    } finally {
+      setBusy(false);
     }
-    const year = new Date().getFullYear();
-    setContacts((prev) =>
-      prev.map((c) => {
-        if (c.id !== contact.id) return c;
-        const other = (c.completions ?? []).filter((x) => !(x.year === year && x.action === action));
-        return { ...c, completions: done ? [...other, { year, action }] : other };
-      }),
-    );
   }
 
-  // Only real tags from the DB become filter chips, so deleting one removes it immediately.
-  const allTags = Array.from(new Set(tagIds.map((t) => t.name))).sort();
+  const today = localToday(timeZone);
   const withDates = contacts
-    .filter((c) => c.name.toLowerCase().includes(search.trim().toLowerCase()))
-    .filter((c) => tagFilter === "All" || (c.tags ?? []).some((t) => t.toLowerCase() === tagFilter.toLowerCase()))
-    .map((contact) => ({ contact, ...nextBirthday(contact.birth_month, contact.birth_day) }));
+    .filter((c) => matchesSearch(c, search))
+    .filter((c) => tierFilter === "All" || c.tier.toLowerCase() === tierFilter.toLowerCase())
+    .map((contact) => ({ contact, ...nextBirthday(contact.birth_month, contact.birth_day, today, leapRule) }));
   const todayList = withDates.filter((item) => item.days === 0);
   const soonList = withDates.filter((item) => item.days > 0 && item.days <= 30).sort((a, b) => a.days - b.days);
   const laterList = withDates.filter((item) => item.days > 30).sort((a, b) => a.days - b.days);
   const todayLabel = new Intl.DateTimeFormat("en-GB", {
-    weekday: "short", day: "2-digit", month: "short", year: "numeric",
+    weekday: "short", day: "2-digit", month: "short", year: "numeric", timeZone,
   }).format(new Date()).toUpperCase();
-  const year = new Date().getFullYear();
+  const year = today.year;
   const isDone = (contact: Contact, action: string) =>
     (contact.completions ?? []).some((c) => c.year === year && c.action === action);
 
-  function askDelete(contact: Contact) {
-    setConfirmDelete({ id: contact.id, name: contact.name });
-  }
-
-  function copyWish(wish: string) {
-    navigator.clipboard.writeText(wish);
-    setToast("Wish copied");
+  async function copyWish(wish: string) {
+    try {
+      await navigator.clipboard.writeText(wish);
+      setToast("Wish copied");
+    } catch {
+      setToast("Could not copy wish");
+    }
   }
 
   return (
@@ -135,49 +152,27 @@ export function Home() {
 
       <div className="mt-5 flex flex-wrap items-center gap-2">
         <span className="font-mono text-[11px] uppercase tracking-wider text-faint sm:text-[12px]">
-          Contacts
+          Tier
         </span>
-        <button
-          type="button"
-          onClick={() => setTagFilter("All")}
-          className={`rounded-full px-2.5 py-1 font-mono text-[11px] transition hover:scale-[1.04] sm:text-[12px] ${
-            tagFilter === "All" ? "bg-pill text-ink" : "text-faint hover:text-ink"
-          }`}
-        >
-          All
-        </button>
-        {allTags.map((tag) => {
-          const match = tagIds.find((t) => t.name.toLowerCase() === tag.toLowerCase());
-          const chip = (
-            <button
-              type="button"
-              onClick={() => setTagFilter(tag)}
-              className={`rounded-full px-2.5 py-1 font-mono text-[11px] transition hover:scale-[1.04] sm:text-[12px] ${
-                tagFilter.toLowerCase() === tag.toLowerCase() ? "bg-pill text-ink" : "text-faint hover:text-ink"
-              }`}
-            >
-              {tag}
-            </button>
-          );
-          return match ? (
-            <ContextMenu key={tag}>
-              <ContextMenuTrigger asChild>{chip}</ContextMenuTrigger>
-              <ContextMenuContent>
-                <ContextMenuItem onSelect={() => deleteTag(match.id, tag)} className="text-danger">
-                  Delete “{tag}” everywhere
-                </ContextMenuItem>
-              </ContextMenuContent>
-            </ContextMenu>
-          ) : (
-            <span key={tag}>{chip}</span>
-          );
-        })}
+        {["All", ...tiers.map((t) => t.name)].map((tier) => (
+          <button
+            key={tier}
+            type="button"
+            onClick={() => setTierFilter(tier)}
+            className={`rounded-full px-2.5 py-1 font-mono text-[11px] transition hover:scale-[1.04] sm:text-[12px] ${
+              tierFilter.toLowerCase() === tier.toLowerCase() ? "bg-pill text-ink" : "text-faint hover:text-ink"
+            }`}
+          >
+            {tier}
+          </button>
+        ))}
+        <Button size="sm" onClick={() => setShowTiers(true)}>+ Tier</Button>
         <Button size="sm" onClick={() => setShowForm(true)}>+ Add contact</Button>
       </div>
 
       <div className="mt-2">
         <Input
-          placeholder="Search by name..."
+          placeholder="Search by name or month..."
           value={search}
           onChange={(e) => setSearch(e.target.value)}
           className="h-9"
@@ -202,9 +197,10 @@ export function Home() {
               date={date}
               year={nextYear}
               done={isDone(contact, "send_wish")}
-              onDelete={() => askDelete(contact)}
+              onDelete={() => setConfirmDelete({ id: contact.id, name: contact.name })}
               onToggleWish={(done) => toggleComplete(contact, "send_wish", done)}
               onCopyWish={copyWish}
+              busy={busy}
             />
           ))}
 
@@ -219,9 +215,10 @@ export function Home() {
               date={date}
               days={days}
               year={nextYear}
-              onDelete={() => askDelete(contact)}
+              onDelete={() => setConfirmDelete({ id: contact.id, name: contact.name })}
               onToggleGift={(done) => toggleComplete(contact, "order_gift", done)}
               giftDone={isDone(contact, "order_gift")}
+              busy={busy}
             />
           ))}
 
@@ -239,22 +236,23 @@ export function Home() {
               date={date}
               days={days}
               year={nextYear}
-              onDelete={() => askDelete(contact)}
+              onDelete={() => setConfirmDelete({ id: contact.id, name: contact.name })}
               onToggleGift={(done) => toggleComplete(contact, "order_gift", done)}
               giftDone={isDone(contact, "order_gift")}
+              busy={busy}
             />
           ))}
 
           <div className="flex items-center justify-between pt-4 font-mono text-[11px] text-faint sm:text-[12px]">
             <span>
-              {SHORT_MONTHS[new Date().getMonth()]} {new Date().getDate()} -{" "}
+              {SHORT_MONTHS[today.month - 1]} {today.day} -{" "}
               {shortDate(
                 laterList.at(-1)?.contact.birth_month ??
                   soonList.at(-1)?.contact.birth_month ??
-                  new Date().getMonth() + 1,
+                  today.month,
                 laterList.at(-1)?.contact.birth_day ??
                   soonList.at(-1)?.contact.birth_day ??
-                  new Date().getDate(),
+                  today.day,
               )}
             </span>
             <span>{withDates.length} birthdays</span>
@@ -262,8 +260,28 @@ export function Home() {
         </>
       )}
 
+      {showTiers && (
+        <TierManagerDialog
+          tiers={tiers}
+          onClose={() => setShowTiers(false)}
+          onChanged={async (msg) => {
+            setToast(msg);
+            await load();
+            if (!tiers.some((t) => t.name.toLowerCase() === tierFilter.toLowerCase())) {
+              setTierFilter("All");
+            }
+          }}
+        />
+      )}
       {showForm && (
-        <AddContactDialog onClose={() => setShowForm(false)} onSaved={(msg) => setToast(msg)} />
+        <AddContactDialog
+          tiers={tiers.map((t) => t.name)}
+          onClose={() => setShowForm(false)}
+          onSaved={(msg) => {
+            setToast(msg);
+            load();
+          }}
+        />
       )}
       {confirmDelete && (
         <ConfirmDialog

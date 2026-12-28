@@ -6,6 +6,7 @@
 /* THEME TOKENS — tweak colors, fonts and surfaces here for the whole app.
    Dark is the default; [data-theme="light"] overrides the same variables. */
 :root {
+  color-scheme: dark;
   --surface: #111111;
   --panel: #161617;
   --field: #27272a;
@@ -23,6 +24,7 @@
 }
 
 [data-theme="light"] {
+  color-scheme: light;
   --surface: #f7f7f4;
   --panel: #ffffff;
   --field: #ebebe6;
@@ -56,6 +58,7 @@
   --color-accent-hover: var(--accent-hover);
   --color-danger: var(--danger);
   --color-ring: var(--ring);
+  --on-accent: #ffffff;
 }
 
 html,

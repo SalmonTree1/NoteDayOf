@@ -49,7 +49,7 @@ function NameAndTags({ contact, age }: { contact: Contact; age: number | null })
         {contact.name}
       </a>
       <div className="mt-0.5 text-[12px] text-muted sm:text-[13px]">
-        {(contact.tags ?? []).length ? (contact.tags ?? []).join(" · ") : "Friend"}
+        {contact.tier}
         {age ? ` · Turns ${age}` : ""}
       </div>
       {(contact.tags ?? []).length > 0 && (
@@ -73,6 +73,7 @@ export function BirthdayRow({
   onDelete,
   onToggleGift,
   giftDone,
+  busy = false,
 }: {
   contact: Contact;
   date: Date;
@@ -81,6 +82,7 @@ export function BirthdayRow({
   onDelete: () => void;
   onToggleGift: (done: boolean) => void;
   giftDone: boolean;
+  busy?: boolean;
 }) {
   const age = contact.birth_year ? year - contact.birth_year : null;
   return (
@@ -98,15 +100,16 @@ export function BirthdayRow({
       </div>
       <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11px] text-muted sm:text-[12px]">
         <span>In {days}d</span>
-        {days <= 14 && (
+        {contact.reminder_lead_days !== 0 && days <= (contact.reminder_lead_days ?? 14) && (
           <AnimatedSubscribeButton
             label="Order Gift"
             doneLabel="Gift ordered"
             done={giftDone}
+            disabled={busy}
             onClick={() => onToggleGift(!giftDone)}
           />
         )}
-        <Button variant="ghost" size="sm" className="hover:text-danger" onClick={onDelete}>
+        <Button variant="ghost" size="sm" disabled={busy} className="hover:text-danger" onClick={onDelete}>
           Delete
         </Button>
       </div>
@@ -122,6 +125,7 @@ export function TodayRow({
   onDelete,
   onToggleWish,
   onCopyWish,
+  busy = false,
 }: {
   contact: Contact;
   date: Date;
@@ -130,6 +134,7 @@ export function TodayRow({
   onDelete: () => void;
   onToggleWish: (done: boolean) => void;
   onCopyWish: (wish: string) => void;
+  busy?: boolean;
 }) {
   const age = contact.birth_year ? year - contact.birth_year : null;
   const wish = wishText(contact.name);
@@ -155,7 +160,7 @@ export function TodayRow({
             <div className="flex shrink-0 items-center gap-1.5 whitespace-nowrap font-mono text-[11px] text-muted sm:text-[12px]">
               <span className="inline-block h-1.5 w-1.5 rounded-full border border-ring" />
               Today
-              <Button variant="ghost" size="sm" className="hover:text-danger" onClick={onDelete}>
+              <Button variant="ghost" size="sm" disabled={busy} className="hover:text-danger" onClick={onDelete}>
                 Delete
               </Button>
             </div>
@@ -170,13 +175,14 @@ export function TodayRow({
             >
               Open in {channelLabel} ↗
             </a>
-            <Button variant="ghost" size="sm" onClick={() => onCopyWish(wish)}>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onCopyWish(wish)}>
               Copy wish
             </Button>
             <AnimatedSubscribeButton
               label="Send Wish"
               doneLabel="Wish sent"
               done={done}
+              disabled={busy}
               onClick={() => onToggleWish(!done)}
             />
           </div>

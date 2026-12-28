@@ -7,6 +7,7 @@ import { PixelTitle } from "./ui/pixel-title";
 export function Shell({
   children,
   publicLink = false,
+  signedOut = false,
   theme,
   onToggleTheme,
   inboxCount = 0,
@@ -15,6 +16,7 @@ export function Shell({
 }: {
   children: ReactNode;
   publicLink?: boolean;
+  signedOut?: boolean;
   theme: Theme;
   onToggleTheme: () => void;
   inboxCount?: number;
@@ -28,10 +30,11 @@ export function Shell({
   return (
     <div className="flex min-h-screen flex-col bg-surface">
       <header className="sticky top-0 z-40 border-b border-line bg-surface/80 backdrop-blur-md">
-        <div className="mx-auto flex h-12 w-full max-w-[576px] items-center justify-between px-4">
+        <div className="mx-auto flex min-h-12 w-full max-w-[576px] flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4 py-2">
           <a
             href="/"
-            className="text-[14px] font-semibold tracking-tight sm:text-[16px]"
+            onClick={publicLink ? (e) => { e.preventDefault(); window.location.assign("/"); } : undefined}
+            className="shrink-0 text-[14px] font-semibold tracking-tight sm:text-[16px]"
           >
             NoteDayOf
           </a>
@@ -39,8 +42,10 @@ export function Shell({
             <span className="text-[12px] text-muted sm:text-[13px]">
               Birthday link
             </span>
+          ) : signedOut ? (
+            <ThemeToggler theme={theme} onToggle={onToggleTheme} />
           ) : (
-            <nav className="flex items-center gap-3 text-[12px] sm:gap-4 sm:text-[13px]">
+            <nav className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 text-[11px] sm:gap-x-4 sm:text-[13px]">
               <a href="/" className={linkClass(activePath === "/")}>
                 Up Next
               </a>

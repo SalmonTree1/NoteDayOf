@@ -25,6 +25,7 @@ bun run db:migrate:remote   # apply to production D1
 ```
 
 All private tables are scoped by `user_id`; `tags` is unique per `(user_id, name)`.
+`contacts.tier` is one of `Inner Circle | Family | Friend | Work`; `contacts.reminder_lead_days` is `NULL` (default 14d), `0` (mute), or a positive day count.
 
 ## Deploy (Cloudflare Pages + Worker)
 

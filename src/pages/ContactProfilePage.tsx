@@ -9,10 +9,11 @@ import {
   DropdownMenuSeparator, DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu";
 import { Input } from "../components/ui/input";
-import { nextBirthday, shortDate, weekday } from "../lib/dates";
+import { localToday, nextBirthday, shortDate, weekday, type LeapRule } from "../lib/dates";
 import { wishLink, wishText, type Channel } from "../lib/links";
-import type { Contact } from "../lib/types";
+import type { Contact, TierRow } from "../lib/types";
 import { ChannelPicker, EditContactDialog, GiftVault, Section } from "../components/ProfileParts";
+
 type Idea = { id: number; title: string };
 type Gift = { id: number; title: string; gifted_year: number | null };
 type Profile = {
@@ -23,26 +24,45 @@ type Profile = {
   completions: { year: number; action: string }[];
 };
 
+const REMINDER_OPTIONS = [
+  { label: "Default (14d)", value: null },
+  { label: "Mute", value: 0 },
+  { label: "30d", value: 30 },
+] as const;
+
 export function ContactProfilePage({ id }: { id: number }) {
   const [data, setData] = useState<Profile | null>(null);
   const [missing, setMissing] = useState(false);
   const [allTags, setAllTags] = useState<{ id: number; name: string }[]>([]);
+  const [tiers, setTiers] = useState<TierRow[]>([]);
   const [notes, setNotes] = useState("");
   const [showEdit, setShowEdit] = useState(false);
   const [customTag, setCustomTag] = useState("");
   const [toast, setToast] = useState("");
+  const [timeZone, setTimeZone] = useState("UTC");
+  const [leapRule, setLeapRule] = useState<LeapRule>("feb28");
+  const [busy, setBusy] = useState(false);
 
   async function load() {
-    const [profile, tags] = await Promise.all([
-      api(`/contacts/${id}`).then((r) => (r.ok ? r.json<Profile>() : null)),
-      api("/tags").then((r) => (r.ok ? r.json<{ tags: { id: number; name: string }[] }>() : null)),
-    ]);
-    if (profile) {
-      setMissing(false);
-      setData(profile);
-      setNotes(profile.contact.notes ?? "");
-    } else setMissing(true);
-    if (tags) setAllTags(tags.tags);
+    try {
+      const [profile, tags, tierRes, me] = await Promise.all([
+        api(`/contacts/${id}`).then((r) => (r.ok ? r.json<Profile>() : null)),
+        api("/tags").then((r) => (r.ok ? r.json<{ tags: { id: number; name: string }[] }>() : null)),
+        api("/tiers").then((r) => (r.ok ? r.json<{ tiers?: TierRow[] }>() : null)),
+        api("/me").then((r) => (r.ok ? r.json<{ user?: { timezone?: string; leap_day_rule?: LeapRule } }>() : null)),
+      ]);
+      if (profile) {
+        setMissing(false);
+        setData(profile);
+        setNotes(profile.contact.notes ?? "");
+      } else setMissing(true);
+      if (tags) setAllTags(tags.tags);
+      if (tierRes?.tiers) setTiers(tierRes.tiers);
+      if (me?.user?.timezone) setTimeZone(me.user.timezone);
+      if (me?.user?.leap_day_rule) setLeapRule(me.user.leap_day_rule);
+    } catch {
+      setToast("Could not load contact");
+    }
   }
 
   useEffect(() => {
@@ -55,19 +75,28 @@ export function ContactProfilePage({ id }: { id: number }) {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  async function patch(body: Record<string, unknown>, message: string) {
-    const res = await api(`/contacts/${id}`, {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      const err = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
-      setToast(err.error ?? "Could not save");
-      return;
+  async function patch(body: Record<string, unknown>, message: string): Promise<boolean> {
+    if (busy) return false;
+    setBusy(true);
+    try {
+      const res = await api(`/contacts/${id}`, {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.json<{ error?: string }>().catch(() => ({ error: undefined }));
+        setToast(err.error ?? "Could not save");
+        return false;
+      }
+      setToast(message);
+      await load();
+      return true;
+    } catch {
+      setToast("Could not save");
+      return false;
+    } finally {
+      setBusy(false);
     }
-    setToast(message);
-    await load();
   }
 
   async function saveNotes(e: FormEvent) {
@@ -85,29 +114,44 @@ export function ContactProfilePage({ id }: { id: number }) {
   }
 
   async function deleteTagGlobal(tagId: number) {
-    const res = await api(`/tags/${tagId}`, { method: "DELETE" });
-    if (res.ok) {
-      setToast("Tag deleted everywhere");
-      await load();
-    } else setToast("Could not delete tag");
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api(`/tags/${tagId}`, { method: "DELETE" });
+      if (res.ok) {
+        setToast("Tag deleted everywhere");
+        await load();
+      } else setToast("Could not delete tag");
+    } catch {
+      setToast("Could not delete tag");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function toggleComplete(action: string, done: boolean) {
-    const res = await api(`/contacts/${id}/complete`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, year: new Date().getFullYear(), done }),
-    });
-    if (!res.ok) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const year = localToday(timeZone).year;
+      const res = await api(`/contacts/${id}/complete`, {
+        method: "POST",
+        body: JSON.stringify({ action, year, done }),
+      });
+      if (!res.ok) {
+        setToast("Could not update action");
+        return;
+      }
+      setData((prev) => {
+        if (!prev) return prev;
+        const other = prev.completions.filter((x) => !(x.year === year && x.action === action));
+        return { ...prev, completions: done ? [...other, { year, action }] : other };
+      });
+    } catch {
       setToast("Could not update action");
-      return;
+    } finally {
+      setBusy(false);
     }
-    const year = new Date().getFullYear();
-    setData((prev) => {
-      if (!prev) return prev;
-      const other = prev.completions.filter((x) => !(x.year === year && x.action === action));
-      return { ...prev, completions: done ? [...other, { year, action }] : other };
-    });
   }
 
   if (missing) {
@@ -125,13 +169,23 @@ export function ContactProfilePage({ id }: { id: number }) {
   }
 
   const { contact, tags, ideas, gifts, completions } = data;
-  const info = nextBirthday(contact.birth_month, contact.birth_day);
+  const today = localToday(timeZone);
+  const info = nextBirthday(contact.birth_month, contact.birth_day, today, leapRule);
   const age = contact.birth_year ? info.year - contact.birth_year : null;
   const channel = contact.preferred_channel || "whatsapp";
   const link = wishLink(channel, contact.phone ?? "", contact.telegram ?? "", wishText(contact.name));
   const channelLabel = channel === "telegram" ? "Telegram" : channel === "sms" ? "SMS" : "WhatsApp";
   const isDone = (action: string) =>
-    completions.some((c) => c.year === new Date().getFullYear() && c.action === action);
+    completions.some((c) => c.year === today.year && c.action === action);
+
+  async function copyWish() {
+    try {
+      await navigator.clipboard.writeText(wishText(contact.name));
+      setToast("Wish copied");
+    } catch {
+      setToast("Could not copy wish");
+    }
+  }
 
   return (
     <>
@@ -140,7 +194,7 @@ export function ContactProfilePage({ id }: { id: number }) {
       </a>
       <PixelTitle text={contact.name} />
       <p className="mt-2 text-[12px] text-muted sm:text-[13px]">
-        {shortDate(contact.birth_month, contact.birth_day)}
+        {contact.tier} · {shortDate(contact.birth_month, contact.birth_day)}
         {age ? ` · Turns ${age}` : ""} · {weekday(info.date)} · In {info.days}d
       </p>
 
@@ -154,14 +208,7 @@ export function ContactProfilePage({ id }: { id: number }) {
         >
           Open in {channelLabel} ↗
         </a>
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={() => {
-            navigator.clipboard.writeText(wishText(contact.name));
-            setToast("Wish copied");
-          }}
-        >
+        <Button variant="ghost" size="sm" onClick={copyWish}>
           Copy wish
         </Button>
         <Button variant="ghost" size="sm" onClick={() => setShowEdit(true)}>
@@ -178,7 +225,7 @@ export function ContactProfilePage({ id }: { id: number }) {
             placeholder="Sizes, favorite snacks, allergies, how you met..."
             className="w-full rounded-md bg-field p-3 text-[12px] text-ink placeholder:text-faint focus-visible:outline-1 focus-visible:outline-muted sm:text-[13px]"
           />
-          <Button type="submit" size="sm">Save notes</Button>
+          <Button type="submit" size="sm" disabled={busy}>Save notes</Button>
         </form>
       </Section>
 
@@ -240,10 +287,30 @@ export function ContactProfilePage({ id }: { id: number }) {
                   placeholder="e.g. Coffee club"
                   className="h-8 min-w-0 flex-1 text-[12px]"
                 />
-                <Button type="submit" size="sm" className="whitespace-nowrap shrink-0">Add</Button>
+                <Button type="submit" size="sm" disabled={busy} className="whitespace-nowrap shrink-0">Add</Button>
               </form>
             </DropdownMenuContent>
           </DropdownMenu>
+        </div>
+      </Section>
+
+      <Section label="03 / Custom Reminder Rules" right="Override">
+        <p className="text-[12px] text-muted sm:text-[13px]">Gift reminder lead time</p>
+        <p className="mt-0.5 text-[11px] text-faint">Default is 14 days before; Mute disables alerts for this person.</p>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {REMINDER_OPTIONS.map((option) => (
+            <button
+              key={option.label}
+              type="button"
+              disabled={busy}
+              onClick={() => patch({ reminder_lead_days: option.value }, "Reminder rule saved")}
+              className={`rounded-full px-3 py-1 font-mono text-[11px] transition hover:scale-[1.04] disabled:opacity-50 ${
+                contact.reminder_lead_days === option.value ? "bg-pill text-ink" : "bg-field text-faint hover:text-ink"
+              }`}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       </Section>
 
@@ -255,7 +322,7 @@ export function ContactProfilePage({ id }: { id: number }) {
         onToast={setToast}
       />
 
-      <Section label="04 / This year's action" right={String(new Date().getFullYear())}>
+      <Section label="05 / This year's action" right={String(today.year)}>
         <div className="flex flex-wrap gap-3">
           {[
             { action: "order_gift", label: "Order Gift", doneLabel: "Gift ordered" },
@@ -266,6 +333,7 @@ export function ContactProfilePage({ id }: { id: number }) {
               label={label}
               doneLabel={doneLabel}
               done={isDone(action)}
+              disabled={busy}
               onClick={() => toggleComplete(action, !isDone(action))}
               className="h-7 px-3 text-[11px] sm:text-[12px]"
             />
@@ -276,10 +344,10 @@ export function ContactProfilePage({ id }: { id: number }) {
       {showEdit && (
         <EditContactDialog
           contact={contact}
+          tiers={tiers.map((t) => t.name)}
           onClose={() => setShowEdit(false)}
-          onSave={async (body) => {
-            await patch(body, "Contact saved");
-            setShowEdit(false);
+          onSave={async (body, close) => {
+            if (await patch(body, "Contact saved")) close();
           }}
         />
       )}

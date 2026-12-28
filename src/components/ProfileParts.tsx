@@ -7,6 +7,7 @@ import { ButtonGroup } from "./ui/button-group";
 import { InputGroup, InputGroupAddon, InputGroupButton } from "./ui/input-group";
 import { Input } from "./ui/input";
 import { Dialog, DialogHeader } from "./ui/dialog";
+import { Select, SelectItem } from "./ui/select";
 import { YearSelect } from "./ui/year-select";
 
 type Idea = { id: number; title: string };
@@ -59,49 +60,76 @@ export function GiftVault({
   const [ideaTitle, setIdeaTitle] = useState("");
   const [giftTitle, setGiftTitle] = useState("");
   const [giftYear, setGiftYear] = useState("");
+  const [busy, setBusy] = useState(false);
 
   async function addIdea(e: FormEvent) {
     e.preventDefault();
-    if (!ideaTitle.trim()) return;
-    const res = await api(`/contacts/${contactId}/ideas`, {
-      method: "POST",
-      body: JSON.stringify({ title: ideaTitle.trim() }),
-    });
-    if (res.ok) {
-      setIdeaTitle("");
-      onToast("Idea added");
-      await onReload();
-    } else onToast("Could not add idea");
+    if (busy || !ideaTitle.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api(`/contacts/${contactId}/ideas`, {
+        method: "POST",
+        body: JSON.stringify({ title: ideaTitle.trim() }),
+      });
+      if (res.ok) {
+        setIdeaTitle("");
+        onToast("Idea added");
+        await onReload();
+      } else onToast("Could not add idea");
+    } catch {
+      onToast("Could not add idea");
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function addGift(e: FormEvent) {
     e.preventDefault();
-    if (!giftTitle.trim()) return;
-    const res = await api(`/contacts/${contactId}/gifts`, {
-      method: "POST",
-      body: JSON.stringify({ title: giftTitle.trim(), gifted_year: giftYear ? Number(giftYear) : null }),
-    });
-    if (res.ok) {
-      setGiftTitle("");
-      setGiftYear("");
-      onToast("Past gift added");
-      await onReload();
-    } else onToast("Could not add past gift");
+    if (busy || !giftTitle.trim()) return;
+    setBusy(true);
+    try {
+      const res = await api(`/contacts/${contactId}/gifts`, {
+        method: "POST",
+        body: JSON.stringify({ title: giftTitle.trim(), gifted_year: giftYear ? Number(giftYear) : null }),
+      });
+      if (res.ok) {
+        setGiftTitle("");
+        setGiftYear("");
+        onToast("Past gift added");
+        await onReload();
+      } else onToast("Could not add past gift");
+    } catch {
+      onToast("Could not add past gift");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteItem(kind: "ideas" | "gifts", itemId: number) {
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api(`/contacts/${kind}/${itemId}`, { method: "DELETE" });
+      if (res.ok) await onReload();
+      else onToast(`Could not delete ${kind === "ideas" ? "idea" : "gift"}`);
+    } catch {
+      onToast(`Could not delete ${kind === "ideas" ? "idea" : "gift"}`);
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
-    <Section label="03 / Gift Vault" right={`${ideas.length + gifts.length} items`}>
+    <Section label="04 / Gift Vault" right={`${ideas.length + gifts.length} items`}>
       <div className="space-y-1.5">
         {ideas.map((idea) => (
           <div key={idea.id} className="flex items-center justify-between border-b border-line/60 py-1.5">
             <span className="text-[12px] text-ink sm:text-[13px]">{idea.title}</span>
             <button
               type="button"
-              onClick={async () => {
-                await api(`/contacts/ideas/${idea.id}`, { method: "DELETE" });
-                await onReload();
-              }}
-              className="font-mono text-[11px] text-faint hover:text-danger"
+              disabled={busy}
+              onClick={() => deleteItem("ideas", idea.id)}
+              className="font-mono text-[11px] text-faint hover:text-danger disabled:opacity-50"
             >
               Delete
             </button>
@@ -114,11 +142,9 @@ export function GiftVault({
             </span>
             <button
               type="button"
-              onClick={async () => {
-                await api(`/contacts/gifts/${gift.id}`, { method: "DELETE" });
-                await onReload();
-              }}
-              className="font-mono text-[11px] text-faint hover:text-danger"
+              disabled={busy}
+              onClick={() => deleteItem("gifts", gift.id)}
+              className="font-mono text-[11px] text-faint hover:text-danger disabled:opacity-50"
             >
               Delete
             </button>
@@ -133,7 +159,7 @@ export function GiftVault({
             onChange={(e) => setIdeaTitle(e.target.value)}
             className="h-9 min-w-0 flex-1 border-0 bg-transparent focus-visible:outline-none"
           />
-          <InputGroupButton type="submit">+ Idea</InputGroupButton>
+          <InputGroupButton type="submit" disabled={busy}>+ Idea</InputGroupButton>
         </InputGroup>
       </form>
       <form onSubmit={addGift} className="mt-2">
@@ -148,7 +174,7 @@ export function GiftVault({
           <div className="w-36 shrink-0 border-l border-line [&_button]:rounded-none [&_input]:h-9 [&_input]:rounded-none">
             <YearSelect value={giftYear} onChange={setGiftYear} placeholder="Year" />
           </div>
-          <InputGroupButton type="submit" className="border-l border-line">+ Gift</InputGroupButton>
+          <InputGroupButton type="submit" disabled={busy} className="border-l border-line">+ Gift</InputGroupButton>
         </InputGroup>
       </form>
     </Section>
@@ -157,18 +183,24 @@ export function GiftVault({
 
 export function EditContactDialog({
   contact,
+  tiers,
   onClose,
   onSave,
 }: {
   contact: Contact & { phone: string; telegram: string; preferred_channel: Channel };
+  tiers: string[];
   onClose: () => void;
-  onSave: (body: Record<string, unknown>) => void;
+  onSave: (body: Record<string, unknown>, close: () => void) => void;
 }) {
   const [form, setForm] = useState({
     name: contact.name,
     phone: contact.phone ?? "",
     telegram: contact.telegram ?? "",
+    tier: contact.tier,
   });
+  const tierOptions = tiers.some((t) => t.toLowerCase() === form.tier.toLowerCase())
+    ? tiers
+    : [form.tier, ...tiers];
 
   return (
     <Dialog label="Edit contact" size="md" onClose={onClose}>
@@ -178,11 +210,20 @@ export function EditContactDialog({
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              onSave(form);
+              onSave(form, close);
             }}
             className="mt-4 space-y-2.5"
           >
             <Input value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="Name" required />
+            <Select
+              value={form.tier}
+              onValueChange={(tier) => setForm({ ...form, tier })}
+              placeholder="Tier"
+            >
+              {tierOptions.map((tier) => (
+                <SelectItem key={tier} value={tier}>{tier}</SelectItem>
+              ))}
+            </Select>
             <Input value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} placeholder="Phone (for WhatsApp / SMS)" />
             <Input value={form.telegram} onChange={(e) => setForm({ ...form, telegram: e.target.value })} placeholder="Telegram handle" />
             <div className="flex items-center gap-2 pt-0.5">
