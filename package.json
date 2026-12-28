@@ -9,7 +9,7 @@
     "dev:web": "vite --port 5173",
     "build": "vite build",
     "deploy:api": "wrangler deploy",
-    "deploy:web": "vite build && wrangler pages deploy dist --project-name notedayof --branch=main",
+    "deploy:web": "vite build && wrangler pages deploy dist --project-name notedayof-app --branch=main",
     "typecheck": "tsc --noEmit",
     "db:migrate:local": "wrangler d1 migrations apply notedayof-db --local",
     "db:migrate:remote": "wrangler d1 migrations apply notedayof-db --remote"
